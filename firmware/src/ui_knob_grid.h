@@ -1,19 +1,13 @@
 #pragma once
 #include <stdint.h>
 #include "audio_pipeline.h"
-
-/* ---- Section 2.1 & 2.2: Color Palette (RGB565) ---- */
-#define UI_COLOR_BG     0x0000u  /* Black: R0, G0, B0 */
-#define UI_COLOR_STATIC 0xFFFFu  /* White: R255, G255, B255 */
-#define UI_COLOR_CYAN   0x07FFu  /* Cyan:  R0, G255, B255 */
-#define UI_COLOR_GREEN  0x0400u  /* Green: R0, G64, B0   */
-#define UI_COLOR_RED    0xF800u  /* Red:   R255, G0,   B0   */
+#include "ui_theme.h"
 
 static const uint16_t UI_VOICE_COLOR[4] = {
-    RGB(255, 75, 75),   /* Voice 1: Red/Coral */
-    RGB(255, 200, 75),  /* Voice 2: Amber/Yellow */
-    RGB(75, 75, 255),   /* Voice 3: Blue/Indigo */
-    RGB(200, 75, 255)   /* Voice 4: Purple/Magenta */
+    UI_VOICE1_COL,  /* Voice 1: Red */
+    UI_VOICE2_COL,  /* Voice 2: Amber */
+    UI_VOICE3_COL,  /* Voice 3: Blue */
+    UI_VOICE4_COL   /* Voice 4: Purple */
 };
 
 /* ---- Section 3.2: Virtual Knob Pointer Geometry ----
@@ -21,68 +15,51 @@ static const uint16_t UI_VOICE_COLOR[4] = {
  * Step 0 (min) = 240° (bottom-left, ~7 o'clock)
  * Step 24 (mid) = 90° (top / 12 o'clock)
  * Step 48 (max) = 300° (bottom-right, ~5 o'clock)
- * Precomputed (dx, dy) for radius R = 17 px. */
+ * Precomputed (dx, dy) for inner pointer radius R = 14 px (stays inside bezel rim). */
 static const int8_t UI_KNOB_DX[49] = {
-    -9, -10, -11, -13, -14, -15, -16, -16, -17, -17,
-    -17, -17, -16, -16, -15, -14, -13, -12, -10,  -9,
-     -7,  -5,  -4,  -2,   0,   2,   4,   5,   7,   9,
-     10,  12,  13,  14,  15,  16,  16,  17,  17,  17,
-     17,  16,  16,  15,  14,  13,  11,  10,   9
+     -7,  -8,  -9, -10, -11, -12, -13, -13, -14, -14,
+    -14, -14, -13, -13, -12, -11, -11, -10,  -8,  -7,
+     -6,  -4,  -3,  -2,   0,   2,   3,   4,   6,   7,
+      8,  10,  11,  11,  12,  13,  13,  14,  14,  14,
+     14,  13,  13,  12,  11,  10,   9,   8,   7
 };
 
 static const int8_t UI_KNOB_DY[49] = {
-     15,  14,  13,  11,  10,   8,   7,   5,   3,   1,
-     -1,  -3,  -4,  -6,  -8,  -9, -11, -12, -13, -15,
-    -15, -16, -17, -17, -17, -17, -17, -16, -15, -15,
-    -13, -12, -11,  -9,  -8,  -6,  -4,  -3,  -1,   1,
-      3,   5,   7,   8,  10,  11,  13,  14,  15
+     12,  11,  10,   9,   8,   7,   6,   4,   3,   1,
+     -1,  -2,  -4,  -5,  -6,  -8,  -9, -10, -11, -12,
+    -13, -13, -14, -14, -14, -14, -14, -13, -13, -12,
+    -11, -10,  -9,  -8,  -6,  -5,  -4,  -2,  -1,   1,
+      3,   4,   6,   7,   8,   9,  10,  11,  12
 };
 
 /* Knob horizontal centers on 240-wide panel: 45 px pitch */
 static const int32_t UI_KNOB_CX[4] = { 76, 121, 166, 211 };
 
-/* Circle outline and fill rasterization helper for radius 19 */
+/* Anti-aliased solid voice-colored knob cap rasterizer (39x39 XIP Flash mask) */
 static inline void ui_draw_knob_circle(int32_t cx, int32_t cy, uint16_t fill_color)
 {
-    /* Midpoint circle algorithm in integer math for R=19 */
-    int32_t x = 0, y = 19;
-    int32_t d = 3 - 2 * 19;
-
-    /* Fill interior using horizontal spans */
-    while (y >= x) {
-        cv_rect(cx - x + 1, cy - y, 2 * x - 1, 1, fill_color);
-        cv_rect(cx - x + 1, cy + y, 2 * x - 1, 1, fill_color);
-        cv_rect(cx - y + 1, cy - x, 2 * y - 1, 1, fill_color);
-        cv_rect(cx - y + 1, cy + x, 2 * y - 1, 1, fill_color);
-        if (d < 0) {
-            d = d + 4 * x + 6;
-        } else {
-            d = d + 4 * (x - y) + 10;
-            y--;
+    int32_t half = (int32_t)(UI_KNOB_MASK_SIZE / 2u);
+    uint32_t my, mx;
+    for (my = 0; my < UI_KNOB_MASK_SIZE; my++) {
+        int32_t py = cy - half + (int32_t)my + cv_oy;
+        if ((uint32_t)py >= cv_h) continue;
+        const uint8_t *mrow = UI_KNOB_MASK + my * UI_KNOB_MASK_SIZE;
+        for (mx = 0; mx < UI_KNOB_MASK_SIZE; mx++) {
+            uint8_t m = mrow[mx];
+            uint32_t alpha = m & 0x0Fu;
+            if (!alpha) continue;
+            int32_t px = cx - half + (int32_t)mx;
+            if ((uint32_t)px >= cv_w) continue;
+            uint32_t shade = m >> 4;
+            uint16_t fg = cv_tint565(fill_color, shade);
+            uint32_t idx = (uint32_t)py * cv_w + (uint32_t)px;
+            if (alpha >= 15u) {
+                cv_px[idx] = swap16(fg);
+            } else {
+                uint16_t bg = swap16(cv_px[idx]);
+                cv_px[idx] = swap16(cv_blend565(bg, fg, alpha));
+            }
         }
-        x++;
-    }
-
-    /* 1px White circular outline */
-    x = 0;
-    y = 19;
-    d = 3 - 2 * 19;
-    while (y >= x) {
-        cv_pset(cx + x, cy + y, UI_COLOR_STATIC);
-        cv_pset(cx - x, cy + y, UI_COLOR_STATIC);
-        cv_pset(cx + x, cy - y, UI_COLOR_STATIC);
-        cv_pset(cx - x, cy - y, UI_COLOR_STATIC);
-        cv_pset(cx + y, cy + x, UI_COLOR_STATIC);
-        cv_pset(cx - y, cy + x, UI_COLOR_STATIC);
-        cv_pset(cx + y, cy - x, UI_COLOR_STATIC);
-        cv_pset(cx - y, cy - x, UI_COLOR_STATIC);
-        if (d < 0) {
-            d = d + 4 * x + 6;
-        } else {
-            d = d + 4 * (x - y) + 10;
-            y--;
-        }
-        x++;
     }
 }
 
@@ -103,11 +80,11 @@ static inline void ui_draw_knob(int32_t cx, int32_t cy, int32_t step, int32_t ma
     if (p_step < 0) p_step = 0;
     if (p_step > 48) p_step = 48;
 
-    /* 1. Filled circle with solid voice color & 1px white outline */
+    /* 1. Anti-aliased solid voice-colored cap with subtle bezel groove & rim */
     ui_draw_knob_circle(cx, cy, UI_VOICE_COLOR[voice_idx % 4u]);
 
-    /* 2. White pointer line from center to edge */
-    cv_line(cx, cy, cx + UI_KNOB_DX[p_step], cy + UI_KNOB_DY[p_step], UI_COLOR_STATIC);
+    /* 2. Thick crisp white pointer bar from center toward rim */
+    cv_thick_line(cx, cy, cx + UI_KNOB_DX[p_step], cy + UI_KNOB_DY[p_step], UI_TEXT);
 }
 
 /* Helper to format two-digit integer string (00..99 or negatives) */

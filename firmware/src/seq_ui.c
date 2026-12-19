@@ -135,8 +135,6 @@ void seq_ui_erase_current_step(void)
 
 static void seq_ui_draw(void)
 {
-    const uint32_t blink_on = (fm1_ms / 400u) & 1u;
-
     if (g_seq) {
         cur_state = (uint8_t)g_seq->state;
     }
@@ -150,62 +148,47 @@ static void seq_ui_draw(void)
                     ((uint32_t)(cur_subdiv & 3u) << 7) |
                     ((uint32_t)(seq_menu_param_sel & 3u) << 9) |
                     ((uint32_t)(cur_step & 63u) << 11) |
-                    ((uint32_t)(total_steps & 63u) << 17) |
-                    ((uint32_t)blink_on << 23);
+                    ((uint32_t)(total_steps & 63u) << 17);
 
     if (seq_drawn_hash == hash)
         return;
 
     int full_redraw = (seq_drawn_hash == ~0u);
     if (full_redraw) {
-        lcd_fill(0, 0, 240, 240, UI_COLOR_BG);
-        draw_text_box(10, 12, 220, &FONT_L, "SEQUENCER", UI_COLOR_CYAN, 0);
+        lcd_fill(0, 0, 240, 240, UI_BG);
+        ui_draw_header("SEQUENCER");
     }
 
-    /* ---- Parameter 0: State at Y = 64 ---- */
+    /* Row 0: State at Y = 54 */
     {
-        uint16_t col0 = (seq_menu_param_sel == 0 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "State:", UI_COLOR_STATIC);
-        cv_text(80, 2, &FONT_S, SEQ_STATE_NAMES[cur_state < 3 ? cur_state : 0], col0);
-        cv_blit(10, 64);
+        uint16_t st_col = (cur_state == SEQ_STATE_REC) ? UI_DANGER :
+                          (cur_state == SEQ_STATE_PLAY) ? UI_OK :
+                          (seq_menu_param_sel == 0) ? UI_ACCENT : UI_TEXT;
+        ui_draw_list_row(54, "State", SEQ_STATE_NAMES[cur_state < 3 ? cur_state : 0],
+                         seq_menu_param_sel == 0, st_col);
     }
 
-    /* ---- Parameter 1: Time Signature at Y = 104 ---- */
-    {
-        uint16_t col1 = (seq_menu_param_sel == 1 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "TimeSig:", UI_COLOR_STATIC);
-        cv_text(80, 2, &FONT_S, SEQ_TIME_SIG_NAMES[cur_time_sig < SEQ_TIME_SIG_COUNT ? cur_time_sig : 0], col1);
-        cv_blit(10, 104);
-    }
+    /* Row 1: Time Signature at Y = 90 */
+    ui_draw_list_row(90, "TimeSig", SEQ_TIME_SIG_NAMES[cur_time_sig < SEQ_TIME_SIG_COUNT ? cur_time_sig : 0],
+                     seq_menu_param_sel == 1,
+                     (seq_menu_param_sel == 1) ? UI_ACCENT : UI_TEXT);
 
-    /* ---- Parameter 2: Bars at Y = 144 ---- */
+    /* Row 2: Bars at Y = 126 */
     {
-        uint16_t col2 = (seq_menu_param_sel == 2 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
         char bars_str[8];
         bars_str[0] = (char)('0' + (cur_bars % 10u));
         bars_str[1] = '\0';
-
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Bars:", UI_COLOR_STATIC);
-        cv_text(80, 2, &FONT_S, bars_str, col2);
-        cv_blit(10, 144);
+        ui_draw_list_row(126, "Bars", bars_str, seq_menu_param_sel == 2,
+                         (seq_menu_param_sel == 2) ? UI_ACCENT : UI_TEXT);
     }
 
-    /* ---- Parameter 3: Subdivision at Y = 184 ---- */
-    {
-        uint16_t col3 = (seq_menu_param_sel == 3 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Subdiv:", UI_COLOR_STATIC);
-        cv_text(80, 2, &FONT_S, SEQ_SUBDIV_NAMES[cur_subdiv < SEQ_SUBDIV_COUNT ? cur_subdiv : 0], col3);
-        cv_blit(10, 184);
-    }
+    /* Row 3: Subdivision at Y = 162 */
+    ui_draw_list_row(162, "Subdiv", SEQ_SUBDIV_NAMES[cur_subdiv < SEQ_SUBDIV_COUNT ? cur_subdiv : 0],
+                     seq_menu_param_sel == 3,
+                     (seq_menu_param_sel == 3) ? UI_ACCENT : UI_TEXT);
 
-    /* ---- Bars|Step Counter [00|16] at bottom right of screen, Color R255 G0 B50 ---- */
+    /* Step Counter badge [00|16] at bottom right */
     {
-        uint8_t cur_step = g_seq ? g_seq->current_step : 0u;
-        uint8_t total_steps = g_seq ? seq_get_total_steps(g_seq) : 16u;
         char step_buf[16];
         step_buf[0] = '[';
         step_buf[1] = (char)('0' + ((cur_step / 10u) % 10u));
@@ -216,9 +199,12 @@ static void seq_ui_draw(void)
         step_buf[6] = ']';
         step_buf[7] = '\0';
 
-        cv_begin(70, 20, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, step_buf, RGB(255, 0, 50));
-        cv_blit(160, 212);
+        cv_begin(74, 24, UI_BG);
+        cv_round_rect(0, 0, 70, 22, 4, UI_CARD);
+        cv_rect_outline(0, 0, 70, 22, UI_DANGER);
+        int32_t sw = text_w(&FONT_S, step_buf);
+        cv_text((70 - sw) / 2, 3, &FONT_S, step_buf, UI_DANGER);
+        cv_blit(160, 204);
     }
 
     seq_drawn_hash = hash;

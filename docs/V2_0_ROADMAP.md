@@ -145,30 +145,19 @@ Per voice (`v = 0..3`):
 
 ## Track 4 — Custom Graphics GUI Overhaul
 
-**Goal:** Deliver a **custom boot splash screen**, **refined rotary dial graphics**, and **more readable text across all menus**, aligned with `FM1.ai` and `assets/UI templates/`, while maintaining fast flicker-free SPI DMA updates and `LCD_IDLE` MIDI responsiveness.
+**Goal:** Deliver a **Modern Dark Hardware Synth** UI with a **custom boot splash screen**, **refined solid anti-aliased rotary dials**, **readable anti-aliased Noto Sans typography**, **solid highlight cards (no vanishing blink)**, and a **centralized top-right graphical battery icon**, maintaining fast flicker-free SPI DMA updates and `LCD_IDLE` MIDI responsiveness.
 
-### 4.1 Build-Time Asset Pipeline (`tools/gen_assets.py` → `firmware/gen/ui_assets.h`)
-- Python script using **Pillow** (already a build dependency) to convert PNG/SVG-exported artwork in `assets/` into `const` C arrays stored in **XIP Flash (0 bytes RAM)**:
-  - **Custom logo / splash screen** (replacing Dinghy's proprietary `assets/logo.svg` and `assets/logo.png`).
-  - **1-bit masked icons** (`12×12`, `16×16`): oscillator waveforms (Sine/Tri/Saw/Sqr), LFO shapes (including S&H), MIDI jack/USB icon, lock/dirty badge, sync/clock icon, FX bypass, Arp/Seq transport icons.
-  - **4-bit paletted sprites** (optional headers/badges) with palette mapping for voice colors (`V1..V4`).
+### 4.1 Build-Time Asset Pipeline (`tools/gen_assets.py` → `firmware/gen/felucca_font.h`, `ui_assets.h`)
+- Python script using **Pillow** to generate XIP Flash `const` arrays (`0 B` RAM):
+  - **Noto Sans anti-aliased 4-bit fonts** (`FONT_L` bold 24 px, `FONT_S` regular 16 px, `FONT_XS` bold 13 px) replacing 1px Terminus & pixel-doubled headers.
+  - **Anti-aliased solid knob cap mask** (`UI_KNOB_MASK`, `39 × 39`, subtle bezel groove & rim highlight).
+  - **Custom 240×240 typographic/vector boot splash** (`UI_SPLASH_PIXELS`, 4-bit paletted `28.8 KB` XIP; optional `--splash <png>` override). Shown non-blocking for `~1.5 s` after init, dismissed immediately on any key, button, or MIDI note-on.
 
-### 4.2 Extended Graphics Primitives (`firmware/src/gfx.c`)
-- Keep `cv_px[]` in `.pool` (optionally raise `CV_MAX` from `240×64` to `240×120` = `57.6 KB` since Track 1 frees 43 KB `.bss` and ~129 KB `.pool` remains).
-- Add compact, integer-only drawing helpers:
-  - `cv_icon_1bpp(x, y, icon, fg)` — fast alpha-masked bitmap blit
-  - `cv_sprite_4bpp(x, y, sprite, lut16)` — 16-color sprite blit
-  - `cv_round_rect(x, y, w, h, r, c)` / `cv_rect_outline(x, y, w, h, c)`
-  - `cv_bar_h(x, y, w, h, val, max, fg, bg)` — smooth segmented parameter bar
-  - `cv_dial_arc(cx, cy, r, val, max, fg, bg)` — LUT-based rotary knob indicator (no `float` / no trig at runtime!)
-  - `cv_draw_env_curve(x, y, w, h, att_idx, rel_idx, glide_on, col)` — live AR + glide visualization
-  - `cv_draw_filter_curve(x, y, w, h, cutoff, hpf, col)` — live HPF + LPF shape preview
-
-### 4.3 Cohesive Theme System (`firmware/src/ui_theme.h`)
-- Unified RGB565 palette built from `FM1.ai` / `assets/UI templates/`:
-  - Background, surface card, subtle rule, dim label, bright value, accent colors, and `VOICE_COLOUR[0..3]` (V1 Red, V2 Amber, V3 Blue, V4 Purple).
-- Consistent top status bar across all screens (page badge + icon, MIDI activity/clock BPM dot, patch name + `*` dirty dot, battery/FX bypass indicator).
-- Dirty-hash partial strip redraws so animations (blinking cursor, live LFO/envelope indicators, piano keys) never stall MIDI or audio.
+### 4.2 Extended Graphics Primitives (`firmware/src/gfx.c`) & Theme (`firmware/src/ui_theme.h`)
+- Deep charcoal `#0A0D12` background, dark surface cards `#151A23`, active card `#182A3A`, cyan accent `#38E0F8`, and unified 4-voice colors (`V1` Red, `V2` Amber, `V3` Blue, `V4` Purple).
+- True RGB565 alpha-blended `cv_text()` over any card background, plus `cv_blend565()`, `cv_tint565()`, `cv_round_rect()`, `cv_rect_outline()`, `cv_thick_line()`, `ui_draw_header()`, `ui_draw_list_row()`, and `ui_draw_splash()`.
+- Zero `*_drawn = ~0u` full-screen invalidations from battery polling: centralized `draw_battery_indicator()` at `(176, 14, 58×16)` samples every `1000 ms` with slow smoothing + `±2%` hysteresis and runs once in `app_main()`.
+- Removed `blink_on` from dirty hashes on all menus (solid card + cyan left bar focus) so idle screens emit zero SPI DMA traffic.
 
 ### 4.4 Verification Gate
 - Host-mode PNG snapshot scripts (`tests/scripts/*.txt`) regenerated and visually inspected for every screen (`HOME`, `OSC`, `ENV/GLIDE`, `EDIT/FILTER`, `FX`, `LFO`, `ARP`, `SEQ`, `GLOBAL`, `PRESET/SYSEX`, splash).

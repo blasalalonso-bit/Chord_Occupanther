@@ -39,6 +39,7 @@ static void midi_in(void)
         if (st == 0xFCu) { clk_run = 0; clock_engine_on_midi_stop(&clock_engine); seq_stop(&sequencer); continue; }              /* STOP */
         if (set.ch && (st & 15u) != set.ch - 1u) continue;      /* not our channel */
         if (ty == 0x90u && d2) {
+            midi_note_seen = 1u;
             /* Same-note Note-On suppression:
              * When enabled and note matches current active trigger, suppress duplicate
              * play() and seq_record_note() so leaning on foot pedal does not re-trigger. */

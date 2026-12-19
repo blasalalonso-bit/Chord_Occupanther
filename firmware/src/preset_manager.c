@@ -971,8 +971,8 @@ void preset_manager_render(uint32_t blink_on)
                             ((uint32_t)g_current_slot << 16) ^
                             ((uint32_t)g_cursor_pos << 8);
 
+    (void)blink_on;
     if (g_ui_state == UI_STATE_SAVE_NAME) {
-        current_hash ^= (blink_on ? 0xAA55AA55u : 0u);
         for (uint8_t i = 0; i < PRESET_NAME_LEN; i++) {
             current_hash = (current_hash * 33u) ^ (uint8_t)g_edit_name[i];
         }
@@ -986,16 +986,16 @@ void preset_manager_render(uint32_t blink_on)
                        ((g_last_drawn_hash >> 24) != ((current_hash >> 24)));
 
     if (full_redraw) {
-        lcd_fill(0, 0, 240, 240, UI_COLOR_BG);
+        lcd_fill(0, 0, 240, 240, UI_BG);
         if (g_ui_state == UI_STATE_SYSEX_DUMP) {
-            draw_text_box(10, 12, 220, &FONT_L, "SYSEX DUMP", UI_COLOR_CYAN, 0);
+            ui_draw_header("SYSEX DUMP");
         } else {
             const char *title = CATEGORY_TITLES[(int)g_category];
-            draw_text_box(10, 12, 220, &FONT_L, title, UI_COLOR_CYAN, 0);
+            ui_draw_header(title);
         }
     }
 
-    /* Slot and Name strings */
+    /* Slot and Name cards */
     if (g_ui_state != UI_STATE_SYSEX_DUMP) {
         char slot_num[4];
         format_slot_str(slot_num, g_current_slot, max_slots);
@@ -1015,39 +1015,41 @@ void preset_manager_render(uint32_t blink_on)
             }
         }
 
-        /* Name Line (Y: 66) */
-        char name_line[16];
-        name_line[0] = 'N'; name_line[1] = 'a'; name_line[2] = 'm'; name_line[3] = 'e';
-        name_line[4] = ':'; name_line[5] = ' '; name_line[6] = '\0';
-        draw_text_box(10, 66, 50, &FONT_S, name_line, UI_COLOR_STATIC, 0);
-        draw_text_box(60, 66, 170, &FONT_S, name_disp, UI_COLOR_CYAN, 0);
-
-        /* Slot Line (Y: 101) */
-        char slot_line[16];
-        slot_line[0] = 'S'; slot_line[1] = 'l'; slot_line[2] = 'o'; slot_line[3] = 't';
-        slot_line[4] = ':'; slot_line[5] = ' '; slot_line[6] = '\0';
-        draw_text_box(10, 101, 50, &FONT_S, slot_line, UI_COLOR_STATIC, 0);
-        draw_text_box(60, 101, 170, &FONT_S, slot_num, UI_COLOR_CYAN, 0);
+        ui_draw_list_row(54, "Name", name_disp, 1, UI_ACCENT);
+        ui_draw_list_row(90, "Slot", slot_num, 0, UI_TEXT);
     }
 
-    /* Status / Notice Line (Y: 145) */
+    /* Status / Notice Line (Y: 132) */
     if (fm1_ms - g_saved_flash_ms < 1500u) {
-        draw_text_box(10, 145, 220, &FONT_S, "preset saved at destination", UI_COLOR_CYAN, 0);
+        cv_begin(240, 28, UI_BG);
+        cv_round_rect(6, 0, 228, 26, 4, UI_CARD);
+        cv_text(14, 7, &FONT_XS, "Preset saved at destination", UI_OK);
+        cv_blit(0, 134);
     } else {
         switch (g_ui_state) {
             case UI_STATE_PRESET_BROWSE:
-                draw_text_box(10, 145, 220, &FONT_S, "[OCT-] Load  [OCT+] Save", UI_COLOR_STATIC, 0);
+                cv_begin(240, 24, UI_BG);
+                cv_text(12, 5, &FONT_XS, "[OCT-] Load    [OCT+] Save", UI_TEXT_DIM);
+                cv_blit(0, 136);
                 break;
             case UI_STATE_SAVE_CONFIRM:
-                draw_text_box(10, 138, 220, &FONT_S, "Overwrite preset?", UI_COLOR_CYAN, 0);
-                draw_text_box(10, 154, 220, &FONT_S, "[OCT+] Yes    [OCT-] No", UI_COLOR_STATIC, 0);
+                cv_begin(240, 38, UI_BG);
+                cv_round_rect(6, 0, 228, 36, 4, UI_CARD);
+                cv_text(14, 4, &FONT_XS, "Overwrite preset?", UI_ACCENT);
+                cv_text(14, 20, &FONT_XS, "[OCT+] Yes    [OCT-] No", UI_TEXT_DIM);
+                cv_blit(0, 132);
                 break;
             case UI_STATE_SAVE_NAME:
-                draw_text_box(10, 145, 220, &FONT_S, "K1:A-Z K2:a-z K3:sym K4:num", UI_COLOR_STATIC, 0);
+                cv_begin(240, 24, UI_BG);
+                cv_text(12, 5, &FONT_XS, "K1:A-Z  K2:a-z  K3:sym  K4:num", UI_TEXT_DIM);
+                cv_blit(0, 136);
                 break;
             case UI_STATE_CLEAR_ALL_CONFIRM:
-                draw_text_box(10, 138, 220, &FONT_S, "CLEAR ALL PRESETS?", UI_COLOR_CYAN, 0);
-                draw_text_box(10, 154, 220, &FONT_S, "[OCT+] Yes    [OCT-] No", UI_COLOR_STATIC, 0);
+                cv_begin(240, 38, UI_BG);
+                cv_round_rect(6, 0, 228, 36, 4, UI_CARD);
+                cv_text(14, 4, &FONT_XS, "CLEAR ALL PRESETS?", UI_DANGER);
+                cv_text(14, 20, &FONT_XS, "[OCT+] Yes    [OCT-] No", UI_TEXT_DIM);
+                cv_blit(0, 132);
                 break;
             case UI_STATE_SYSEX_DUMP: {
                 const char *mode_str = g_sysex_mode == 0 ? "EXPORT" : "IMPORT";
@@ -1069,81 +1071,58 @@ void preset_manager_render(uint32_t blink_on)
                     status_str = "READY TO SEND";
                 }
 
-                /* Parameter 0: Mode at Y:56 */
-                {
-                    uint16_t col = (g_sysex_param_sel == 0 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
-                    cv_begin(220, 22, UI_COLOR_BG);
-                    cv_text(0, 2, &FONT_S, "Mode:", UI_COLOR_STATIC);
-                    cv_text(80, 2, &FONT_S, mode_str, col);
-                    cv_blit(10, 56);
-                }
-                /* Parameter 1: Bank at Y:78 */
-                {
-                    uint16_t col = (g_sysex_param_sel == 1 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
-                    cv_begin(220, 22, UI_COLOR_BG);
-                    cv_text(0, 2, &FONT_S, "Bank:", UI_COLOR_STATIC);
-                    cv_text(80, 2, &FONT_S, bank_str, col);
-                    cv_blit(10, 78);
-                }
-                /* Parameter 2: Slot at Y:100 */
-                {
-                    uint16_t col = (g_sysex_param_sel == 2 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
-                    cv_begin(220, 22, UI_COLOR_BG);
-                    cv_text(0, 2, &FONT_S, "Slot:", UI_COLOR_STATIC);
-                    cv_text(80, 2, &FONT_S, slot_str, col);
-                    cv_blit(10, 100);
-                }
-                /* Parameter 3: Status at Y:122 */
-                {
-                    cv_begin(220, 22, UI_COLOR_BG);
-                    cv_text(0, 2, &FONT_S, "Status:", UI_COLOR_STATIC);
-                    cv_text(80, 2, &FONT_S, status_str, UI_COLOR_CYAN);
-                    cv_blit(10, 122);
-                }
-                /* Footer hint at Y:144 */
-                draw_text_box(10, 144, 220, &FONT_S, "OCT- [cancel]   OCT+ [OK]", UI_COLOR_STATIC, 0);
+                ui_draw_list_row(50, "Mode", mode_str, g_sysex_param_sel == 0,
+                                 (g_sysex_param_sel == 0) ? UI_ACCENT : UI_TEXT);
+                ui_draw_list_row(84, "Bank", bank_str, g_sysex_param_sel == 1,
+                                 (g_sysex_param_sel == 1) ? UI_ACCENT : UI_TEXT);
+                ui_draw_list_row(118, "Slot", slot_str, g_sysex_param_sel == 2,
+                                 (g_sysex_param_sel == 2) ? UI_ACCENT : UI_TEXT);
+                ui_draw_list_row(152, "Status", status_str, 0, UI_ACCENT);
+
+                cv_begin(240, 24, UI_BG);
+                cv_text(12, 5, &FONT_XS, "OCT- [cancel]     OCT+ [OK]", UI_TEXT_DIM);
+                cv_blit(0, 198);
                 break;
             }
         }
     }
 
-    /* Bottom Character and Underline Area (Y: 180 to 240, H = 60) */
+    /* Bottom Character and Underline Area (Y: 176 to 236, H = 60) */
     if (g_ui_state != UI_STATE_SYSEX_DUMP) {
-        cv_begin(240, 60, UI_COLOR_BG);
+        cv_begin(240, 60, UI_BG);
+        cv_round_rect(4, 0, 232, 34, 5, UI_CARD);
 
-        /* 1. In SAVE_NAME state, draw 16 characters above underlines at local Y = 2 (screen Y = 182) */
+        /* 1. In SAVE_NAME state, draw solid cyan pill on active slot (zero vanishing blink!) */
         if (g_ui_state == UI_STATE_SAVE_NAME) {
             char single_char[2] = {0, 0};
             for (uint8_t i = 0; i < PRESET_NAME_LEN; i++) {
                 single_char[0] = g_edit_name[i];
                 bool is_active_slot = (i == g_cursor_pos);
-                uint16_t c_col;
+                int32_t pill_x = (int32_t)DASH_COORDS_16[i].x0 - 1;
+                int32_t cw = text_w(&FONT_S, single_char);
+                int32_t tx = pill_x + (12 - cw) / 2;
                 if (is_active_slot) {
-                    c_col = blink_on ? UI_COLOR_CYAN : UI_COLOR_BG;
+                    cv_round_rect(pill_x, 3, 12, 22, 2, UI_ACCENT);
+                    cv_text(tx, 6, &FONT_S, single_char, UI_BG);
                 } else {
-                    c_col = UI_COLOR_STATIC;
+                    cv_text(tx, 6, &FONT_S, single_char, UI_TEXT);
                 }
-                cv_text((int32_t)CHAR_X_16[i], 2, &FONT_S, single_char, c_col);
             }
         }
 
-        /* 2. Draw 16 underlines at local Y = 20 (screen Y = 200) */
+        /* 2. Draw 16 underlines at local Y = 26 */
         for (uint8_t i = 0; i < PRESET_NAME_LEN; i++) {
-            uint16_t dash_col;
-            if (g_ui_state == UI_STATE_SAVE_NAME) {
-                bool is_active_slot = (i == g_cursor_pos);
-                dash_col = is_active_slot ? UI_COLOR_CYAN : UI_COLOR_STATIC;
-            } else {
-                dash_col = UI_COLOR_CYAN;
-            }
-            cv_line((int32_t)DASH_COORDS_16[i].x0, 20, (int32_t)DASH_COORDS_16[i].x1, 20, dash_col);
+            uint16_t dash_col = (g_ui_state == UI_STATE_SAVE_NAME && i == g_cursor_pos) ? UI_ACCENT : UI_TEXT_DIM;
+            cv_line((int32_t)DASH_COORDS_16[i].x0, 26, (int32_t)DASH_COORDS_16[i].x1, 26, dash_col);
         }
 
-        /* 3. Draw "SAVE?" prompt below the 16 character dashes at local Y = 36 (screen Y = 216) */
-        cv_text(96, 36, &FONT_S, "SAVE?", UI_COLOR_CYAN);
+        /* 3. Draw centered "SAVE?" prompt below the character card */
+        {
+            int32_t sw = text_w(&FONT_XS, "SAVE?");
+            cv_text((240 - sw) / 2, 40, &FONT_XS, "SAVE?", UI_ACCENT);
+        }
 
-        /* Blit bottom strip */
-        cv_blit(0, 180);
+        cv_blit(0, 176);
     }
 
     g_last_drawn_hash = current_hash;

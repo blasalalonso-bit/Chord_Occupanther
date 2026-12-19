@@ -125,9 +125,12 @@ static void app_main(void)
      * valid factory INIT PATCH. */
     execute_preset_load(0);
 
-    lcd_fill(0, 0, 240, 240, C_BLACK);
     patch_capture_ref();   /* applied "INIT PATCH": clean baseline for modification detection */
-    draw_home(0u);
+    /* Display non-blocking custom boot splash (~1.5 s, dismissed immediately on input) */
+    uint8_t splash_active = 1u;
+    uint32_t splash_start_ms = fm1_ms;
+    ui_draw_splash();
+    midi_note_seen = 0u;
 
     for (;;) {
         uint32_t keys, down, up, rel, b, lit = 0;
@@ -850,50 +853,56 @@ static void app_main(void)
 #endif
 
         idle_ok = 1;                            /* the drawing below may read MIDI meanwhile (LCD_IDLE) */
-        if (ui_edit_page) {
-            uint32_t blink_on = (fm1_ms / 400u) & 1u;
-            draw_edit_screen(blink_on);
-        } else if (ui_env_page) {
-            uint32_t blink_on = (fm1_ms / 400u) & 1u;
-            draw_env_screen(blink_on);
-        } else if (ui_fx_page) {
-            uint32_t blink_on = (fm1_ms / 400u) & 1u;
-            draw_fx_screen(blink_on);
-        } else if (ui_osc_page) {
-            uint32_t blink_on = (fm1_ms / 400u) & 1u;
-            draw_osc_screen(blink_on);
-        } else if (ui_lfo_page) {
-            uint32_t blink_on = (fm1_ms / 400u) & 1u;
-            draw_lfo_screen(blink_on);
-        } else if (ui_menu_page) {
-            /* Render the menu page */
-            if (current_menu == 7) { /* SAVE */
-                uint32_t blink_on = (fm1_ms / 400u) & 1u;
-                draw_save_screen(blink_on);
-            } else if (current_menu == 5) { /* GLO / MIDI */
-                uint32_t blink_on = (fm1_ms / 400u) & 1u;
-                draw_glo_screen(blink_on);
-            }
-            ui_menu_page_drawn = 1u;
-        } else if (arp_ui_is_active() || seq_ui_is_active()) {
-            draw_battery_indicator();
-        } else {
-            int8_t notes[CHORD_VOICE_COUNT];
-            uint32_t display_input = last_note < 128u ? last_note : mapper_input_note;
-            chord_mapper_get(&chord_mapper, display_input, notes);
-            st = mapper_input_note ^ (last_note << 8) ^ lit;
-            if (last_note == 255u) {
-                st ^= (((fm1_ms / 400u) & 1u) << 24);
-            }
-            for (k = 0; k < CHORD_VOICE_COUNT; k++)
-                st = st * 33u ^ (uint8_t)notes[k];
-            if (patch_is_modified()) st ^= 0x40000000u;   /* redraw HOME when modified state toggles */
-            if (st != home_drawn) {
-                draw_home(lit);
-                home_drawn = st;
+        if (splash_active) {
+            if (down || b || midi_note_seen || (fm1_ms - splash_start_ms >= 1500u)) {
+                splash_active = 0u;
+                ui_clear_screen_on_switch();
             }
         }
-        draw_toast_overlay();
+        if (!splash_active) {
+            if (ui_edit_page) {
+                uint32_t blink_on = (fm1_ms / 400u) & 1u;
+                draw_edit_screen(blink_on);
+            } else if (ui_env_page) {
+                uint32_t blink_on = (fm1_ms / 400u) & 1u;
+                draw_env_screen(blink_on);
+            } else if (ui_fx_page) {
+                uint32_t blink_on = (fm1_ms / 400u) & 1u;
+                draw_fx_screen(blink_on);
+            } else if (ui_osc_page) {
+                uint32_t blink_on = (fm1_ms / 400u) & 1u;
+                draw_osc_screen(blink_on);
+            } else if (ui_lfo_page) {
+                uint32_t blink_on = (fm1_ms / 400u) & 1u;
+                draw_lfo_screen(blink_on);
+            } else if (ui_menu_page) {
+                /* Render the menu page */
+                if (current_menu == 7) { /* SAVE */
+                    uint32_t blink_on = (fm1_ms / 400u) & 1u;
+                    draw_save_screen(blink_on);
+                } else if (current_menu == 5) { /* GLO / MIDI */
+                    uint32_t blink_on = (fm1_ms / 400u) & 1u;
+                    draw_glo_screen(blink_on);
+                }
+                ui_menu_page_drawn = 1u;
+            } else if (arp_ui_is_active() || seq_ui_is_active()) {
+                /* ARP / SEQ already rendered in arp_ui_run() / seq_ui_run() */
+            } else {
+                int8_t notes[CHORD_VOICE_COUNT];
+                uint32_t display_input = last_note < 128u ? last_note : mapper_input_note;
+                chord_mapper_get(&chord_mapper, display_input, notes);
+                st = mapper_input_note ^ (last_note << 8) ^ lit;
+                for (k = 0; k < CHORD_VOICE_COUNT; k++)
+                    st = st * 33u ^ (uint8_t)notes[k];
+                if (patch_is_modified()) st ^= 0x40000000u;   /* redraw HOME when modified state toggles */
+                if (st != home_drawn) {
+                    draw_home(lit);
+                    home_drawn = st;
+                }
+            }
+            draw_battery_indicator();
+            draw_toast_overlay();
+        }
 
         idle_ok = 0;
 

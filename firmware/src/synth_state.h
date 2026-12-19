@@ -215,6 +215,8 @@ static uint32_t env_drawn = ~0u;
 static uint32_t lfo_drawn = ~0u;
 static uint32_t home_drawn = ~0u;
 static uint32_t glo_drawn_hash = ~0u;
+static uint8_t batt_dirty = 1u;
+static uint8_t midi_note_seen = 0u;
 
 /* "Clean" reference snapshot of the currently active PATCH preset: the synth
  * parameters + name as they were at the last load/save. Any deviation from this
@@ -254,8 +256,9 @@ static inline void show_toast(const char *msg)
 
 static inline void ui_clear_screen_on_switch(void)
 {
-    lcd_fill(0, 0, 240, 240, C_BLACK);
+    lcd_fill(0, 0, 240, 240, UI_BG);
     home_drawn = edit_drawn = fx_drawn = env_drawn = osc_drawn = lfo_drawn = ui_menu_page_drawn = glo_drawn_hash = ~0u;
+    batt_dirty = 1u;
     arp_ui_invalidate();
     preset_manager_invalidate();
     seq_ui_invalidate();

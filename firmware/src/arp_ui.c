@@ -161,97 +161,70 @@ void arp_ui_button_play(void)
     }
 }
 
-/* Draw the ARP menu according to "Global" type UI rendering guidelines */
+/* Draw the ARP menu with unified dark card styling (zero vanishing blink) */
 static void arp_ui_draw(void)
 {
-    const uint32_t blink_on = (fm1_ms / 400u) & 1u;
-
-    /* Compute dirty hash */
+    /* Compute dirty hash (no blink_on: zero idle DMA redraws) */
     uint32_t hash = (uint32_t)(cur_mode_idx & 7u) |
                     ((uint32_t)(cur_rate_idx & 15u) << 3) |
                     ((uint32_t)cur_tempo << 7) |
                     ((uint32_t)cur_swing_pct << 16) |
                     ((uint32_t)(cur_order_idx & 3u) << 23) |
-                    ((uint32_t)(arp_menu_param_sel & 7u) << 25) |
-                    ((uint32_t)blink_on << 28);
+                    ((uint32_t)(arp_menu_param_sel & 7u) << 25);
 
     if (arp_drawn_hash == hash)
         return;
 
     int full_redraw = (arp_drawn_hash == ~0u);
     if (full_redraw) {
-        lcd_fill(0, 0, 240, 240, UI_COLOR_BG);
-        draw_text_box(10, 12, 220, &FONT_L, "ARPEGGIATOR", UI_COLOR_CYAN, 0);
+        lcd_fill(0, 0, 240, 240, UI_BG);
+        ui_draw_header("ARPEGGIATOR");
     }
 
-    /* ---- Parameter 0: Mode: at Y = 52 ---- */
-    {
-        uint16_t col0 = (arp_menu_param_sel == 0 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Mode:", UI_COLOR_STATIC);
-        cv_text(80, 2, &FONT_S, mode_names[cur_mode_idx < 6 ? cur_mode_idx : 0], col0);
-        cv_blit(10, 52);
-    }
+    /* Row 0: Mode at Y = 48 */
+    ui_draw_list_row(48, "Mode", mode_names[cur_mode_idx < 6 ? cur_mode_idx : 0],
+                     arp_menu_param_sel == 0,
+                     (arp_menu_param_sel == 0) ? UI_ACCENT : UI_TEXT);
 
-    /* ---- Parameter 1: Order: at Y = 86 ---- */
-    {
-        uint16_t col1 = (arp_menu_param_sel == 1 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Order:", UI_COLOR_STATIC);
-        cv_text(80, 2, &FONT_S, order_names[cur_order_idx < ARP_ORDER_COUNT ? cur_order_idx : 0], col1);
-        cv_blit(10, 86);
-    }
+    /* Row 1: Order at Y = 82 */
+    ui_draw_list_row(82, "Order", order_names[cur_order_idx < ARP_ORDER_COUNT ? cur_order_idx : 0],
+                     arp_menu_param_sel == 1,
+                     (arp_menu_param_sel == 1) ? UI_ACCENT : UI_TEXT);
 
-    /* ---- Parameter 2: Rate: at Y = 120 ---- */
-    {
-        uint16_t col2 = (arp_menu_param_sel == 2 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Rate:", UI_COLOR_STATIC);
-        cv_text(80, 2, &FONT_S, ARP_RATE_TABLE[cur_rate_idx < ARP_RATE_COUNT ? cur_rate_idx : 0].name, col2);
-        cv_blit(10, 120);
-    }
+    /* Row 2: Rate at Y = 116 */
+    ui_draw_list_row(116, "Rate", ARP_RATE_TABLE[cur_rate_idx < ARP_RATE_COUNT ? cur_rate_idx : 0].name,
+                     arp_menu_param_sel == 2,
+                     (arp_menu_param_sel == 2) ? UI_ACCENT : UI_TEXT);
 
-    /* ---- Parameter 3: Swing: at Y = 154 ---- */
+    /* Row 3: Swing at Y = 150 */
     {
-        uint16_t col3 = (arp_menu_param_sel == 3 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
         char swing_str[16];
         unsigned int s_val = (unsigned int)cur_swing_pct;
         int spos = 0;
-        if (s_val >= 100u) {
+        if (s_val >= 100u)
             swing_str[spos++] = (char)('0' + (s_val / 100u) % 10u);
-        }
         swing_str[spos++] = (char)('0' + (s_val / 10u) % 10u);
         swing_str[spos++] = (char)('0' + s_val % 10u);
         swing_str[spos++] = '%';
         swing_str[spos] = '\0';
-
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Swing:", UI_COLOR_STATIC);
-        cv_text(80, 2, &FONT_S, swing_str, col3);
-        cv_blit(10, 154);
+        ui_draw_list_row(150, "Swing", swing_str, arp_menu_param_sel == 3,
+                         (arp_menu_param_sel == 3) ? UI_ACCENT : UI_TEXT);
     }
 
-    /* ---- Parameter 4: Tempo: at Y = 188 ---- */
+    /* Row 4: Tempo at Y = 184 */
     {
-        uint16_t col4 = (arp_menu_param_sel == 4 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
         char tempo_str[16];
         unsigned int t_val = (unsigned int)cur_tempo;
         int pos = 0;
-        if (t_val >= 100u) {
+        if (t_val >= 100u)
             tempo_str[pos++] = (char)('0' + (t_val / 100u) % 10u);
-        }
         tempo_str[pos++] = (char)('0' + (t_val / 10u) % 10u);
         tempo_str[pos++] = (char)('0' + t_val % 10u);
         tempo_str[pos++] = ' ';
-        tempo_str[pos++] = 'B';
-        tempo_str[pos++] = 'P';
-        tempo_str[pos++] = 'M';
+        tempo_str[pos++] = 'B'; tempo_str[pos++] = 'P'; tempo_str[pos++] = 'M';
         tempo_str[pos] = '\0';
-
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Tempo:", UI_COLOR_STATIC);
-        cv_text(80, 2, &FONT_S, tempo_str, col4);
-        cv_blit(10, 188);
+        ui_draw_list_row(184, "Tempo", tempo_str, arp_menu_param_sel == 4,
+                         (arp_menu_param_sel == 4) ? UI_ACCENT : UI_TEXT);
     }
 
     arp_drawn_hash = hash;

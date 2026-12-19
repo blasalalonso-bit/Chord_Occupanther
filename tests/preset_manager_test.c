@@ -59,14 +59,29 @@ static int32_t fm1_enc_take(uint32_t id) {
 
 /* Mock graphics stubs */
 typedef struct { uint8_t h; } felucca_font_t;
-static const felucca_font_t FONT_L = { 32 };
+static const felucca_font_t FONT_L = { 24 };
 static const felucca_font_t FONT_S = { 16 };
+static const felucca_font_t FONT_XS = { 13 };
+#define UI_BG 0x0000u
+#define UI_CARD 0x0000u
+#define UI_CARD_ACT 0x0000u
+#define UI_TEXT 0xFFFFu
+#define UI_TEXT_DIM 0x8410u
+#define UI_ACCENT 0x07FFu
+#define UI_OK 0x07E0u
+#define UI_DANGER 0xF800u
 static void lcd_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t c) {}
 static void draw_text_box(uint32_t x, uint32_t y, uint32_t w, const felucca_font_t *f, const char *s, uint16_t c, int align) {}
 static void cv_begin(uint32_t w, uint32_t h, uint16_t bg) {}
 static void cv_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c) {}
 static void cv_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c) {}
+static void cv_round_rect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint16_t c) {}
+static int32_t text_w(const felucca_font_t *f, const char *s) { (void)f; return (int32_t)strlen(s) * 7; }
 static void cv_blit(uint32_t x, uint32_t y) {}
+static void ui_draw_header(const char *title) { (void)title; }
+static void ui_draw_list_row(int32_t y, const char *label, const char *val, int is_active, uint16_t val_col) {
+    (void)y; (void)label; (void)val; (void)is_active; (void)val_col;
+}
 
 /* Button definitions for FM1 */
 enum { BTN_OCT_DOWN = 0, BTN_OCT_UP = 1, BTN_FX = 2, BTN_SEL = 3, BTN_ENV = 4, BTN_LFO = 5, BTN_EDIT = 6,

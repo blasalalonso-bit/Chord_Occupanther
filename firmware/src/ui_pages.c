@@ -1,17 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Chord Occupanther — UI screen renderers, preset hooks, resets, and encoder handlers. */
 
-/* ---- HOME, EDIT and FX screens */
-#define C_ACC RGB(180, 140, 255)                /* lilac, as the logo */
-#define C_KEY RGB(210, 210, 210)
-#define C_OFF RGB(90, 90, 90)
-
-/* ---- Color-by-Voice RGB565 macros (per specification) ---- */
-#define C_VOICE1 RGB(255, 75, 75)    /* Voice 1: Red / Coral */
-#define C_VOICE2 RGB(255, 200, 75)  /* Voice 2: Amber / Gold */
-#define C_VOICE3 RGB(75, 75, 255)   /* Voice 3: Royal Blue */
-#define C_VOICE4 RGB(200, 75, 255)  /* Voice 4: Violet / Magenta */
-#define C_SYSTEM RGB(210, 210, 210) /* System / Global: Off-White / Gray */
+/* ---- Color-by-Voice RGB565 macros (unified ui_theme.h palette) ---- */
+#undef C_ACC
+#define C_ACC UI_ACCENT
+#define C_KEY UI_TEXT
+#define C_OFF UI_RULE
+#define C_VOICE1 UI_VOICE1_COL
+#define C_VOICE2 UI_VOICE2_COL
+#define C_VOICE3 UI_VOICE3_COL
+#define C_VOICE4 UI_VOICE4_COL
+#define C_SYSTEM UI_TEXT_DIM
 #define KEY0 53u                                /* key 0 = F3 */
 static char current_patch_name[16] = "INIT PATCH";
 static const uint16_t VOICE_COLOUR[CHORD_VOICE_COUNT] = {
@@ -25,15 +24,16 @@ static void draw_keys_at(uint32_t lit, uint32_t y,
                          const int8_t assignments[CHORD_VOICE_COUNT])
 {
     uint32_t k, w = 0;
-    cv_begin(240, 56, C_BLACK);
+    cv_begin(240, 64, UI_BG);
+    cv_round_rect(4, 0, 232, 64, 5, UI_CARD);
     for (k = 0; k < 27u; k++)                   /* 16 white keys of 14 px from x = 8 */
         if (!black(KEY0 + k)) {
-            cv_rect(8 + (int32_t)w * 14, 0, 13, 56, lit >> k & 1u ? C_ACC : C_KEY);
+            cv_rect(8 + (int32_t)w * 14, 4, 13, 56, lit >> k & 1u ? C_ACC : C_KEY);
             w++;
         }
     for (k = 0, w = 0; k < 27u; k++)            /* the black ones on the line between two white */
         if (black(KEY0 + k))
-            cv_rect(8 + (int32_t)w * 14 - 5, 0, 9, 34, lit >> k & 1u ? C_ACC : C_BLACK);
+            cv_rect(8 + (int32_t)w * 14 - 5, 4, 9, 34, lit >> k & 1u ? C_ACC : UI_BG);
         else
             w++;
     if (assignments) {
@@ -50,7 +50,7 @@ static void draw_keys_at(uint32_t lit, uint32_t y,
                 if (assignments[voice] == (int8_t)(KEY0 + k)) {
                     uint32_t x0 = x + width * index / count;
                     uint32_t x1 = x + width * (index + 1u) / count;
-                    cv_rect((int32_t)x0, 0, (int32_t)(x1 - x0), 56,
+                    cv_rect((int32_t)x0, 4, (int32_t)(x1 - x0), 56,
                             VOICE_COLOUR[voice]);
                     index++;
                 }
@@ -70,7 +70,7 @@ static void draw_keys_at(uint32_t lit, uint32_t y,
                 if (assignments[voice] == (int8_t)(KEY0 + k)) {
                     uint32_t x0 = x + width * index / count;
                     uint32_t x1 = x + width * (index + 1u) / count;
-                    cv_rect((int32_t)x0, 0, (int32_t)(x1 - x0), 34,
+                    cv_rect((int32_t)x0, 4, (int32_t)(x1 - x0), 34,
                             VOICE_COLOUR[voice]);
                     index++;
                 }
@@ -81,79 +81,89 @@ static void draw_keys_at(uint32_t lit, uint32_t y,
 
 static int32_t batt_avg = -1;
 static uint32_t last_batt_pct = 999u;
+static uint32_t batt_last_ms = 0u;
 
-/* Battery ADC full-scale reference. The battery is read through a divider
- * (fm1_adc.h: PB1 = battery divider), so a full cell (~4.2 V) never reaches
- * the ADC's raw 1023. Map the real full-charge ADC reading to 100%.
- *
- * NOTE: BATT_ADC_FULL must be measured on hardware at full charge. 624 is the
- * value implied by the reported "full charge reads 61%" symptom
- * (624 * 100 / 1023 = 60.99). Confirm against the actual divider before ship. */
+/* Battery ADC full-scale reference (PB1 divider). */
 #define BATT_ADC_FULL 624u
 #define BATT_ADC_EMPTY 0u
 
 static void draw_battery_indicator(void)
 {
-    int32_t raw = fm1_adc_read(FM1_ADC_BATT);
-    if (raw >= 0) {
-        if (batt_avg < 0) {
-            batt_avg = raw * 16;
+    uint32_t pct_changed = 0u;
+
+    /* Sample once per 1000 ms (or immediately on first draw) */
+    if (batt_avg < 0 || (fm1_ms - batt_last_ms >= 1000u)) {
+        batt_last_ms = fm1_ms;
+        int32_t raw = fm1_adc_read(FM1_ADC_BATT);
+        if (raw >= 0) {
+            if (batt_avg < 0) {
+                batt_avg = raw * 16;
+            } else {
+                batt_avg += (raw * 16 - batt_avg) / 8; /* slow smoothing */
+            }
+        }
+        uint32_t smooth_raw = (batt_avg >= 0) ? (uint32_t)(batt_avg / 16) : BATT_ADC_FULL;
+        uint32_t pct;
+        if (smooth_raw >= BATT_ADC_FULL) {
+            pct = 100u;
+        } else if (smooth_raw <= BATT_ADC_EMPTY) {
+            pct = 0u;
         } else {
-            batt_avg += (raw * 16 - batt_avg) / 8; /* smoothing filter */
+            pct = ((smooth_raw - BATT_ADC_EMPTY) * 100u) /
+                  (BATT_ADC_FULL - BATT_ADC_EMPTY);
+        }
+
+        /* +-2% hysteresis (always accept first sample or exact 0/100 endpoints) */
+        int32_t diff = (int32_t)pct - (int32_t)last_batt_pct;
+        if (diff < 0) diff = -diff;
+        if (last_batt_pct > 100u ||
+            pct == 0u || pct == 100u ||
+            diff >= 2) {
+            if (pct != last_batt_pct) {
+                last_batt_pct = pct;
+                pct_changed = 1u;
+            }
         }
     }
-    uint32_t smooth_raw = (batt_avg >= 0) ? (uint32_t)(batt_avg / 16) : BATT_ADC_FULL;
-    uint32_t pct;
-    if (smooth_raw >= BATT_ADC_FULL) {
-        pct = 100u;                    /* full charge */
-    } else if (smooth_raw <= BATT_ADC_EMPTY) {
-        pct = 0u;                      /* empty */
-    } else {
-        pct = ((smooth_raw - BATT_ADC_EMPTY) * 100u) /
-              (BATT_ADC_FULL - BATT_ADC_EMPTY);  /* integer only: all args <= 1023 */
-    }
 
-    if (pct != last_batt_pct) {
-        last_batt_pct = pct;
-        home_drawn = ~0u;
-        edit_drawn = ~0u;
-        fx_drawn = ~0u;
-        env_drawn = ~0u;
-        osc_drawn = ~0u;
-        lfo_drawn = ~0u;
-        glo_drawn_hash = ~0u;
-        ui_menu_page_drawn = ~0u;
-    }
+    /* Only blit the small 58x16 header box when pct changes or after a screen switch */
+    if (!pct_changed && !batt_dirty)
+        return;
 
-    uint16_t color = RGB(0, 255, 0);    /* Green >75% */
-    if (pct <= 25u) {
-        color = RGB(255, 0, 0);        /* Red <=25% */
-    } else if (pct <= 50u) {
-        color = RGB(255, 125, 0);      /* Orange >25% <=50% */
-    } else if (pct <= 75u) {
-        color = RGB(255, 255, 0);      /* Yellow >50% <=75% */
+    uint32_t disp_pct = (last_batt_pct <= 100u) ? last_batt_pct : 100u;
+    uint16_t color = UI_OK;            /* Green >75% */
+    if (disp_pct <= 25u) {
+        color = UI_DANGER;             /* Red <=25% */
+    } else if (disp_pct <= 50u) {
+        color = UI_WARN;               /* Amber >25% <=50% */
+    } else if (disp_pct <= 75u) {
+        color = RGB(240, 220, 60);     /* Yellow >50% <=75% */
     }
 
     char bat_str[8];
-    bat_str[0] = 'B';
-    bat_str[1] = ':';
-    int pos = 2;
-    if (pct >= 100u) {
-        bat_str[pos++] = '1';
-        bat_str[pos++] = '0';
-        bat_str[pos++] = '0';
-    } else if (pct >= 10u) {
-        bat_str[pos++] = (char)('0' + (pct / 10u) % 10u);
-        bat_str[pos++] = (char)('0' + (pct % 10u));
+    int pos = 0;
+    if (disp_pct >= 100u) {
+        bat_str[pos++] = '1'; bat_str[pos++] = '0'; bat_str[pos++] = '0';
+    } else if (disp_pct >= 10u) {
+        bat_str[pos++] = (char)('0' + (disp_pct / 10u) % 10u);
+        bat_str[pos++] = (char)('0' + (disp_pct % 10u));
+        bat_str[pos++] = '%';
     } else {
-        bat_str[pos++] = (char)('0' + (pct % 10u));
+        bat_str[pos++] = (char)('0' + (disp_pct % 10u));
+        bat_str[pos++] = '%';
     }
-    bat_str[pos++] = '%';
-    bat_str[pos++] = '\0';
+    bat_str[pos] = '\0';
 
-    cv_begin(58, 16, C_BLACK);
-    cv_text(0, 0, &FONT_S, bat_str, color);
-    cv_blit(5, 225);
+    cv_begin(58, 16, UI_BG);
+    /* Compact graphical battery icon (19x10 body + 2x4 terminal nub) */
+    cv_rect_outline(0, 3, 19, 10, UI_TEXT_DIM);
+    cv_rect(19, 6, 2, 4, UI_TEXT_DIM);
+    uint32_t fill_w = (disp_pct * 15u + 50u) / 100u;
+    if (fill_w > 15u) fill_w = 15u;
+    if (fill_w > 0u) cv_rect(2, 5, (int32_t)fill_w, 6, color);
+    cv_text(24, 1, &FONT_XS, bat_str, UI_TEXT_DIM);
+    cv_blit(176, 14);
+    batt_dirty = 0u;
 }
 
 static void draw_home(uint32_t lit)
@@ -163,28 +173,36 @@ static void draw_home(uint32_t lit)
     uint32_t v;
     uint32_t input_note = last_note < 128u ? last_note : mapper_input_note;
 
-    lcd_fill(0, 0, 240, 240, C_BLACK);
+    lcd_fill(0, 0, 240, 240, UI_BG);
+    batt_dirty = 1u;
+
     midi_note_name(input_note, incoming);
     chord_mapper_get(&chord_mapper, input_note, notes);
     chord_name(notes, chord);
-    
-    uint16_t box_color = C_WHITE;
-    if (last_note == 255u) {
-        box_color = ((fm1_ms / 400u) & 1u) ? C_BLACK : UI_COLOR_CYAN;
-    }
-    
-    draw_text_box(10, 10, 110, &FONT_L, incoming, box_color, 0);
-    draw_text_box(120, 16, 110, &FONT_S, chord, C_WHITE, 2);
-    cv_begin(220, 1, C_BLACK);
-    cv_rect(0, 0, 220, 1, C_OFF);
-    cv_blit(10, 58);
+
+    /* Top bar: incoming note + chord symbol (leaves x=176..234 clear for battery) */
+    cv_begin(240, 40, UI_BG);
+    cv_text(10, 8, &FONT_L, incoming, (last_note == 255u) ? UI_ACCENT : UI_TEXT);
+    cv_text(64, 13, &FONT_S, chord, UI_TEXT_DIM);
+    cv_rect(10, 39, 220, 1, UI_RULE);
+    cv_blit(0, 0);
+
+    /* 4 voice note tiles with voice-colored top bars (Y = 50..94) */
+    cv_begin(240, 46, UI_BG);
     for (v = 0; v < CHORD_VOICE_COUNT; v++) {
+        int32_t tx = 8 + (int32_t)v * 58;
+        cv_round_rect(tx, 0, 52, 44, 5, UI_CARD);
+        cv_round_rect(tx, 0, 52, 4, 2, VOICE_COLOUR[v]);
         midi_note_name(notes[v] < 0 ? 128u : (uint8_t)notes[v], voice_note);
-        draw_text_box((int32_t)(10u + v * 55u), 104, 50, &FONT_L,
-                      voice_note, VOICE_COLOUR[v], 1);
+        int32_t nw = text_w(&FONT_L, voice_note);
+        cv_text(tx + (52 - nw) / 2, 12, &FONT_L, voice_note, VOICE_COLOUR[v]);
     }
-    draw_keys_at(lit, 140u, notes);
-    /* Patch name: append "*" when the active preset differs from the saved one. */
+    cv_blit(0, 50);
+
+    /* Framed 27-key mini-piano (Y = 108..172) */
+    draw_keys_at(lit, 108u, notes);
+
+    /* Bottom patch name pill (Y = 188..220) */
     {
         char name_disp[18];
         uint32_t n = 0;
@@ -192,49 +210,57 @@ static void draw_home(uint32_t lit)
             name_disp[n] = current_patch_name[n];
             n++;
         }
-        if (patch_is_modified() && n < 16u) {
+        while (n > 0u && name_disp[n - 1u] == ' ')
+            n--;
+        bool mod = patch_is_modified();
+        if (mod && n < 16u) {
             name_disp[n++] = '*';
         }
         name_disp[n] = '\0';
-        draw_text_box(10, 212, 220, &FONT_S, name_disp, C_WHITE, 1);
+        cv_begin(240, 34, UI_BG);
+        cv_round_rect(10, 0, 220, 32, 6, UI_CARD);
+        cv_rect_outline(10, 0, 220, 32, mod ? UI_ACCENT_DIM : UI_RULE);
+        int32_t pw = text_w(&FONT_S, name_disp);
+        cv_text(10 + (220 - pw) / 2, 8, &FONT_S, name_disp, mod ? UI_ACCENT : UI_TEXT);
+        cv_blit(0, 188);
     }
-    draw_battery_indicator();
 }
 
 static void draw_edit_screen(uint32_t blink_on)
 {
+    if (edit_drawn == ~0u) batt_dirty = 1u;
     if (ui_edit_subpage == 0) {
         ui_draw_edit_voice_page(edit_lvl, edit_pan, edit_voice_row, blink_on, &edit_drawn);
     } else {
         ui_draw_edit_filter_page(edit_cutoff, edit_hpf, edit_env_mod, edit_filter_row, blink_on, &edit_drawn);
     }
-    draw_battery_indicator();
 }
 
 static void draw_env_screen(uint32_t blink_on)
 {
     uint8_t att[4], rel[4], gld[4];
     uint32_t i;
+    if (env_drawn == ~0u) batt_dirty = 1u;
     for (i = 0; i < 4u; i++) {
         att[i] = voice[i].env.attack_idx;
         rel[i] = voice[i].env.release_idx;
         gld[i] = edit_glide[i];
     }
     ui_draw_env_page(att, rel, gld, env_row, blink_on, &env_drawn);
-    draw_battery_indicator();
 }
 
 /* ---- UI Placeholders for unimplemented menus ---- */
 static void draw_placeholder_screen(const char *title)
 {
-    lcd_fill(0, 0, 240, 240, C_BLACK);
-    draw_text_box(0, 108, 240, &FONT_S, title, C_WHITE, 1);
-    draw_text_box(0, 124, 240, &FONT_S, "Under Construction", C_WHITE, 1);
-    draw_battery_indicator();
+    lcd_fill(0, 0, 240, 240, UI_BG);
+    ui_draw_header(title);
+    batt_dirty = 1u;
+    draw_text_box(0, 118, 240, &FONT_S, "Under Construction", UI_TEXT_DIM, 1);
 }
 
 static void draw_lfo_screen(uint32_t blink_on)
 {
+    if (lfo_drawn == ~0u) batt_dirty = 1u;
     if (ui_lfo_subpage == 0) {
         ui_draw_lfo1_page(lfo1_dst, lfo1_lvl, lfo1_pan, lfo_row, blink_on, &lfo_drawn);
     } else if (ui_lfo_subpage == 1) {
@@ -246,7 +272,6 @@ static void draw_lfo_screen(uint32_t blink_on)
     } else if (ui_lfo_subpage == 4) {
         ui_draw_lfo_trigger_page(lfo1_pv_trig, lfo2_pv_trig, lfo_row, blink_on, &lfo_drawn);
     }
-    draw_battery_indicator();
 }
 
 
@@ -274,12 +299,12 @@ static inline void fmt_pct_str(char out[8], int8_t pct)
 
 static void draw_glo_macro_page(uint8_t m_idx, uint32_t blink_on)
 {
+    (void)blink_on;
     macro_slot_t *mslot = &macro_sys.slots[m_idx];
 
     uint32_t hash = 0xAA000000u | ((uint32_t)ui_glo_subpage << 20) |
                     ((uint32_t)(glo_macro_sel & 7u) << 16) |
-                    ((uint32_t)(mslot->cc_source & 127u) << 8) |
-                    ((uint32_t)blink_on << 7);
+                    ((uint32_t)(mslot->cc_source & 127u) << 8);
     uint32_t li;
     for (li = 0; li < 4u; li++) {
         uint32_t actual_idx = (glo_macro_sel > 0 ? (glo_macro_sel - 1) * 4u : 0) + li;
@@ -294,13 +319,13 @@ static void draw_glo_macro_page(uint8_t m_idx, uint32_t blink_on)
 
     int full_redraw = (glo_drawn_hash == ~0u);
     if (full_redraw) {
-        lcd_fill(0, 0, 240, 240, UI_COLOR_BG);
-        draw_text_box(10, 12, 220, &FONT_L, (m_idx == 0) ? "MACRO 1" : "MACRO 2", UI_COLOR_CYAN, 0);
+        lcd_fill(0, 0, 240, 240, UI_BG);
+        ui_draw_header((m_idx == 0) ? "MACRO 1" : "MACRO 2");
+        batt_dirty = 1u;
     }
 
-    /* 1. Source CC Row at Y = 52 */
+    /* 1. Source CC Row at Y = 48 */
     {
-        uint16_t col_src = (glo_macro_sel == 0) ? (!blink_on ? UI_COLOR_BG : UI_COLOR_CYAN) : UI_COLOR_STATIC;
         char cc_buf[16];
         int pos = 0;
         cc_buf[pos++] = 'C'; cc_buf[pos++] = 'C'; cc_buf[pos++] = '#';
@@ -311,17 +336,13 @@ static void draw_glo_macro_page(uint8_t m_idx, uint32_t blink_on)
         if (cc == 1) { cc_buf[pos++] = ' '; cc_buf[pos++] = '('; cc_buf[pos++] = 'M'; cc_buf[pos++] = 'W'; cc_buf[pos++] = ')'; }
         else if (cc == 11) { cc_buf[pos++] = ' '; cc_buf[pos++] = '('; cc_buf[pos++] = 'E'; cc_buf[pos++] = 'x'; cc_buf[pos++] = 'p'; cc_buf[pos++] = ')'; }
         cc_buf[pos] = '\0';
-
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Src CC:", UI_COLOR_STATIC);
-        cv_text(60, 2, &FONT_S, cc_buf, col_src);
-        cv_blit(10, 52);
+        ui_draw_list_row(48, "Src CC", cc_buf, glo_macro_sel == 0,
+                         (glo_macro_sel == 0) ? UI_ACCENT : UI_TEXT);
     }
 
-    /* 2. Group header / page label at Y = 78 */
+    /* 2. Group header / page label at Y = 80 */
     {
         uint8_t cur_grp = (glo_macro_sel > 0) ? (glo_macro_sel - 1) : 0;
-        cv_begin(220, 18, UI_COLOR_BG);
         char grp_hdr[24];
         grp_hdr[0] = 'L'; grp_hdr[1] = 'i'; grp_hdr[2] = 'n'; grp_hdr[3] = 'k';
         grp_hdr[4] = 's'; grp_hdr[5] = ' ';
@@ -330,12 +351,12 @@ static void draw_glo_macro_page(uint8_t m_idx, uint32_t blink_on)
         grp_hdr[8] = (char)('4' + cur_grp * 4);
         grp_hdr[9] = ' '; grp_hdr[10] = '/'; grp_hdr[11] = '1'; grp_hdr[12] = '2';
         grp_hdr[13] = '\0';
-        uint16_t grp_col = (glo_macro_sel > 0) ? (!blink_on ? UI_COLOR_BG : UI_COLOR_CYAN) : UI_COLOR_STATIC;
-        cv_text(0, 0, &FONT_S, grp_hdr, grp_col);
-        cv_blit(10, 78);
+        cv_begin(240, 20, UI_BG);
+        cv_text(12, 2, &FONT_XS, grp_hdr, (glo_macro_sel > 0) ? UI_ACCENT : UI_TEXT_DIM);
+        cv_blit(0, 80);
     }
 
-    /* 3. Four link destination slots at Y = 98, 126, 154, 182 */
+    /* 3. Four link destination slots at Y = 102, 134, 166, 198 */
     {
         uint8_t cur_grp = (glo_macro_sel > 0) ? (glo_macro_sel - 1) : 0;
         uint32_t s;
@@ -343,30 +364,32 @@ static void draw_glo_macro_page(uint8_t m_idx, uint32_t blink_on)
         for (s = 0; s < 4u; s++) {
             uint32_t link_idx = cur_grp * 4u + s;
             macro_link_t *lnk = &mslot->links[link_idx];
-            uint32_t y = 98u + s * 28u;
+            uint32_t y = 102u + s * 32u;
 
-            cv_begin(220, 22, UI_COLOR_BG);
+            cv_begin(240, 28, UI_BG);
+            cv_round_rect(6, 0, 228, 28, 4, (glo_macro_sel > 0) ? UI_CARD_ACT : UI_CARD);
+            if (glo_macro_sel > 0) cv_round_rect(6, 4, 3, 20, 1, UI_ACCENT);
             char slot_idx_str[4];
             slot_idx_str[0] = (char)('1' + s);
             slot_idx_str[1] = ':';
-            slot_idx_str[2] = ' ';
-            slot_idx_str[3] = '\0';
-            cv_text(0, 2, &FONT_S, slot_idx_str, UI_COLOR_STATIC);
+            slot_idx_str[2] = '\0';
+            cv_text(14, 6, &FONT_S, slot_idx_str, UI_TEXT_DIM);
 
             if (lnk->dest_id != MACRO_DEST_NONE) {
                 const char *dname = MACRO_DEST_INFO[lnk->dest_id].name;
-                cv_text(24, 2, &FONT_S, dname, UI_COLOR_CYAN);
+                cv_text(34, 6, &FONT_S, dname, UI_TEXT);
                 fmt_pct_str(pct_buf, lnk->depth_pct);
-                cv_text(160, 2, &FONT_S, pct_buf, UI_COLOR_CYAN);
+                int32_t vw = text_w(&FONT_S, pct_buf);
+                cv_text(224 - vw, 6, &FONT_S, pct_buf, UI_ACCENT);
             } else {
-                cv_text(24, 2, &FONT_S, "---", C_OFF);
-                cv_text(160, 2, &FONT_S, "OFF", C_OFF);
+                cv_text(34, 6, &FONT_S, "---", UI_TEXT_DIM);
+                int32_t vw = text_w(&FONT_S, "OFF");
+                cv_text(224 - vw, 6, &FONT_S, "OFF", UI_TEXT_DIM);
             }
-            cv_blit(10, y);
+            cv_blit(0, y);
         }
     }
 
-    draw_battery_indicator();
     glo_drawn_hash = hash;
 }
 
@@ -445,19 +468,19 @@ static void fmt_cents_str(char buf[8], int8_t ct)
 
 static void draw_bend_page(uint32_t blink_on)
 {
+    (void)blink_on;
     uint32_t hash = 0xBB000000u | ((uint32_t)ui_glo_subpage << 20) |
-                    ((uint32_t)(set.bend_mode & 1u) << 16) |
-                    ((uint32_t)blink_on << 7);
+                    ((uint32_t)(set.bend_mode & 1u) << 16);
     if (set.bend_mode == 0u) {
-        hash |= ((uint32_t)(set.bend_depths[0] + 100) << 0) |
-                ((uint32_t)(set.bend_depths[1] + 100) << 8) |
-                ((uint32_t)(set.bend_depths[2] + 100) << 16) |
-                ((uint32_t)(set.bend_depths[3] + 100) << 24);
+        hash = hash * 31u + (uint32_t)(set.bend_depths[0] + 100);
+        hash = hash * 31u + (uint32_t)(set.bend_depths[1] + 100);
+        hash = hash * 31u + (uint32_t)(set.bend_depths[2] + 100);
+        hash = hash * 31u + (uint32_t)(set.bend_depths[3] + 100);
     } else {
-        hash |= ((uint32_t)(set.bend_cents[0] + 100) << 0) |
-                ((uint32_t)(set.bend_cents[1] + 100) << 8) |
-                ((uint32_t)(set.bend_cents[2] + 100) << 16) |
-                ((uint32_t)(set.bend_cents[3] + 100) << 24);
+        hash = hash * 31u + (uint32_t)(set.bend_cents[0] + 100);
+        hash = hash * 31u + (uint32_t)(set.bend_cents[1] + 100);
+        hash = hash * 31u + (uint32_t)(set.bend_cents[2] + 100);
+        hash = hash * 31u + (uint32_t)(set.bend_cents[3] + 100);
     }
 
     const char *bend_names[4] = {
@@ -469,62 +492,45 @@ static void draw_bend_page(uint32_t blink_on)
 
     int full_redraw = (glo_drawn_hash == ~0u);
     if (full_redraw) {
-        lcd_fill(0, 0, 240, 240, UI_COLOR_BG);
-        draw_text_box(10, 12, 220, &FONT_L, "BEND", UI_COLOR_CYAN, 0);
+        lcd_fill(0, 0, 240, 240, UI_BG);
+        ui_draw_header("BEND");
+        batt_dirty = 1u;
     }
 
-    /* 1. Top row at Y = 52 */
-    {
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Pitch Bend", UI_COLOR_CYAN);
-        cv_blit(10, 52);
-    }
+    /* Mode row at Y = 48 */
+    ui_draw_list_row(48, "Mode", (set.bend_mode == 0u) ? "semitones" : "cents", 1, UI_ACCENT);
 
-    /* 2. Parameter 0: Mode at Y = 78 (always selected on this page, so blinks) */
-    {
-        uint16_t col0 = !blink_on ? UI_COLOR_BG : UI_COLOR_CYAN;
-        cv_begin(220, 18, UI_COLOR_BG);
-        cv_text(0, 0, &FONT_S, "Mode:", UI_COLOR_STATIC);
-        const char *m_name = (set.bend_mode == 0u) ? "semitones" : "cents";
-        cv_text(60, 0, &FONT_S, m_name, col0);
-        cv_blit(10, 78);
-    }
-
-    /* 3. Four link destination slots at Y = 98, 126, 154, 182 */
+    /* Four voice pitch-bend rows at Y = 88, 122, 156, 190 */
     {
         char st_buf[8];
         for (uint32_t s = 0; s < 4u; s++) {
-            uint32_t y = 98u + s * 28u;
-            cv_begin(220, 22, UI_COLOR_BG);
-            char slot_idx_str[4];
-            slot_idx_str[0] = (char)('1' + s);
-            slot_idx_str[1] = ':';
-            slot_idx_str[2] = ' ';
-            slot_idx_str[3] = 0;
-            cv_text(0, 2, &FONT_S, slot_idx_str, UI_COLOR_STATIC);
-            cv_text(24, 2, &FONT_S, bend_names[s], UI_COLOR_CYAN);
+            uint32_t y = 88u + s * 34u;
+            cv_begin(240, 28, UI_BG);
+            cv_round_rect(6, 0, 228, 28, 4, UI_CARD);
+            cv_round_rect(6, 4, 3, 20, 1, VOICE_COLOUR[s]);
+            cv_text(16, 6, &FONT_S, bend_names[s], UI_TEXT);
             if (set.bend_mode == 0u) {
                 fmt_semitone_str(st_buf, set.bend_depths[s]);
             } else {
                 fmt_cents_str(st_buf, set.bend_cents[s]);
             }
-            cv_text(160, 2, &FONT_S, st_buf, UI_COLOR_CYAN);
-            cv_blit(10, y);
+            int32_t vw = text_w(&FONT_S, st_buf);
+            cv_text(224 - vw, 6, &FONT_S, st_buf, UI_ACCENT);
+            cv_blit(0, y);
         }
     }
 
-    draw_battery_indicator();
     glo_drawn_hash = hash;
 }
 
 static void draw_aftch_page(uint32_t blink_on)
 {
+    (void)blink_on;
     uint8_t cur_grp = (glo_macro_sel > 0) ? (glo_macro_sel - 1) : 0;
     if (cur_grp > 4) cur_grp = 4;
 
     uint32_t hash = 0xBC000000u | ((uint32_t)ui_glo_subpage << 20) |
-                    ((uint32_t)(glo_macro_sel & 7u) << 16) |
-                    ((uint32_t)blink_on << 7);
+                    ((uint32_t)(glo_macro_sel & 7u) << 16);
     for (uint32_t li = 0; li < 4u; li++) {
         uint32_t idx = cur_grp * 4u + li;
         if (idx < 20u) hash ^= ((uint32_t)(set.aft_depths[idx] + 100) << (li * 5));
@@ -535,21 +541,13 @@ static void draw_aftch_page(uint32_t blink_on)
 
     int full_redraw = (glo_drawn_hash == ~0u);
     if (full_redraw) {
-        lcd_fill(0, 0, 240, 240, UI_COLOR_BG);
-        draw_text_box(10, 12, 220, &FONT_L, "AFTCH", UI_COLOR_CYAN, 0);
+        lcd_fill(0, 0, 240, 240, UI_BG);
+        ui_draw_header("AFTCH");
+        batt_dirty = 1u;
     }
 
-    /* 1. Top row at Y = 52 */
+    /* Group header at Y = 50 */
     {
-        uint16_t col_src = (glo_macro_sel == 0) ? (!blink_on ? UI_COLOR_BG : UI_COLOR_CYAN) : UI_COLOR_STATIC;
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Aftertouch", col_src);
-        cv_blit(10, 52);
-    }
-
-    /* 2. Group header / page label at Y = 78 */
-    {
-        cv_begin(220, 18, UI_COLOR_BG);
         char grp_hdr[24];
         grp_hdr[0] = 'L'; grp_hdr[1] = 'i'; grp_hdr[2] = 'n'; grp_hdr[3] = 'k';
         grp_hdr[4] = 's'; grp_hdr[5] = ' ';
@@ -564,12 +562,12 @@ static void draw_aftch_page(uint32_t blink_on)
         grp_hdr[pos++] = ' '; grp_hdr[pos++] = '/'; grp_hdr[pos++] = ' ';
         grp_hdr[pos++] = '2'; grp_hdr[pos++] = '0';
         grp_hdr[pos] = 0;
-        uint16_t grp_col = (glo_macro_sel > 0) ? (!blink_on ? UI_COLOR_BG : UI_COLOR_CYAN) : UI_COLOR_STATIC;
-        cv_text(0, 0, &FONT_S, grp_hdr, grp_col);
-        cv_blit(10, 78);
+        cv_begin(240, 22, UI_BG);
+        cv_text(12, 3, &FONT_XS, grp_hdr, (glo_macro_sel > 0) ? UI_ACCENT : UI_TEXT_DIM);
+        cv_blit(0, 50);
     }
 
-    /* 3. Four link destination slots at Y = 98, 126, 154, 182 */
+    /* Four link destination slots at Y = 78, 112, 146, 180 */
     {
         const char *aft_names[20] = {
             "Wav 1", "Wav 2", "Wav 3", "Wav 4",
@@ -581,34 +579,37 @@ static void draw_aftch_page(uint32_t blink_on)
         char pct_buf[8];
         for (uint32_t s = 0; s < 4u; s++) {
             uint32_t link_idx = cur_grp * 4u + s;
-            uint32_t y = 98u + s * 28u;
+            uint32_t y = 78u + s * 34u;
 
-            cv_begin(220, 22, UI_COLOR_BG);
+            cv_begin(240, 28, UI_BG);
+            cv_round_rect(6, 0, 228, 28, 4, (glo_macro_sel > 0) ? UI_CARD_ACT : UI_CARD);
+            if (glo_macro_sel > 0) cv_round_rect(6, 4, 3, 20, 1, UI_ACCENT);
             char slot_idx_str[4];
             slot_idx_str[0] = (char)('1' + s);
             slot_idx_str[1] = ':';
-            slot_idx_str[2] = ' ';
-            slot_idx_str[3] = 0;
-            cv_text(0, 2, &FONT_S, slot_idx_str, UI_COLOR_STATIC);
+            slot_idx_str[2] = 0;
+            cv_text(14, 6, &FONT_S, slot_idx_str, UI_TEXT_DIM);
 
             if (link_idx < 18u) {
-                cv_text(24, 2, &FONT_S, aft_names[link_idx], UI_COLOR_CYAN);
+                cv_text(34, 6, &FONT_S, aft_names[link_idx], UI_TEXT);
                 fmt_pct_str(pct_buf, set.aft_depths[link_idx]);
-                cv_text(160, 2, &FONT_S, pct_buf, UI_COLOR_CYAN);
+                int32_t vw = text_w(&FONT_S, pct_buf);
+                cv_text(224 - vw, 6, &FONT_S, pct_buf, UI_ACCENT);
             } else {
-                cv_text(24, 2, &FONT_S, "---", C_OFF);
-                cv_text(160, 2, &FONT_S, "OFF", C_OFF);
+                cv_text(34, 6, &FONT_S, "---", UI_TEXT_DIM);
+                int32_t vw = text_w(&FONT_S, "OFF");
+                cv_text(224 - vw, 6, &FONT_S, "OFF", UI_TEXT_DIM);
             }
-            cv_blit(10, y);
+            cv_blit(0, y);
         }
     }
 
-    draw_battery_indicator();
     glo_drawn_hash = hash;
 }
 
 static void draw_glo_screen(uint32_t blink_on)
 {
+    (void)blink_on;
     if (ui_glo_subpage == 0) {
         draw_bend_page(blink_on);
         return;
@@ -631,19 +632,18 @@ static void draw_glo_screen(uint32_t blink_on)
     hash = hash * 31u + (uint32_t)disp_bpm;
     hash = hash * 31u + (uint32_t)ext_clk;
     hash = hash * 31u + (uint32_t)(glo_midi_sel & 3u);
-    hash = hash * 31u + (uint32_t)blink_on;
     if (glo_drawn_hash == hash)
         return;
 
     int full_redraw = (glo_drawn_hash == ~0u);
     if (full_redraw) {
-        lcd_fill(0, 0, 240, 240, UI_COLOR_BG);
-        draw_text_box(10, 12, 220, &FONT_L, "MIDI", UI_COLOR_CYAN, 0);
+        lcd_fill(0, 0, 240, 240, UI_BG);
+        ui_draw_header("MIDI");
+        batt_dirty = 1u;
     }
 
-    /* Parameter 0: Midi Ch at Y = 56 */
+    /* Parameter 0: Midi Ch at Y = 54 */
     {
-        uint16_t col0 = (glo_midi_sel == 0) ? (!blink_on ? UI_COLOR_BG : UI_COLOR_CYAN) : UI_COLOR_STATIC;
         char ch_buf[8];
         if (set.ch == 0) {
             ch_buf[0] = 'a'; ch_buf[1] = 'l'; ch_buf[2] = 'l'; ch_buf[3] = 0;
@@ -653,30 +653,24 @@ static void draw_glo_screen(uint32_t blink_on)
             ch_buf[pos++] = (char)('0' + set.ch % 10);
             ch_buf[pos] = 0;
         }
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Midi Ch:", UI_COLOR_STATIC);
-        cv_text(96, 2, &FONT_S, ch_buf, col0);
-        cv_blit(10, 56);
+        ui_draw_list_row(54, "Midi Ch", ch_buf, glo_midi_sel == 0,
+                         (glo_midi_sel == 0) ? UI_ACCENT : UI_TEXT);
     }
 
-    /* Parameter 1: Global Glide Velocity Threshold at Y = 88 */
+    /* Parameter 1: Global Glide Velocity Threshold at Y = 90 */
     {
-        uint16_t col1 = (glo_midi_sel == 1) ? (!blink_on ? UI_COLOR_BG : UI_COLOR_CYAN) : UI_COLOR_STATIC;
         char thr_buf[8];
         int pos = 0;
         if (thr >= 100u) thr_buf[pos++] = (char)('0' + (thr / 100u));
         if (thr >= 10u) thr_buf[pos++] = (char)('0' + ((thr / 10u) % 10u));
         thr_buf[pos++] = (char)('0' + (thr % 10u));
         thr_buf[pos] = 0;
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Glide Thr:", UI_COLOR_STATIC);
-        cv_text(96, 2, &FONT_S, thr_buf, col1);
-        cv_blit(10, 88);
+        ui_draw_list_row(90, "Glide Thr", thr_buf, glo_midi_sel == 1,
+                         (glo_midi_sel == 1) ? UI_ACCENT : UI_TEXT);
     }
 
-    /* Parameter 2: Global Tempo at Y = 120 */
+    /* Parameter 2: Global Tempo at Y = 126 */
     {
-        uint16_t col2 = (glo_midi_sel == 2) ? (!blink_on ? UI_COLOR_BG : UI_COLOR_CYAN) : UI_COLOR_STATIC;
         char bpm_buf[12];
         int pos = 0;
         if (ext_clk) {
@@ -689,36 +683,31 @@ static void draw_glo_screen(uint32_t blink_on)
             bpm_buf[pos++] = ' '; bpm_buf[pos++] = 'B'; bpm_buf[pos++] = 'P'; bpm_buf[pos++] = 'M';
         }
         bpm_buf[pos] = 0;
-        cv_begin(220, 22, UI_COLOR_BG);
-        cv_text(0, 2, &FONT_S, "Tempo:", UI_COLOR_STATIC);
-        cv_text(96, 2, &FONT_S, bpm_buf, col2);
-        cv_blit(10, 120);
+        ui_draw_list_row(126, "Tempo", bpm_buf, glo_midi_sel == 2,
+                         (glo_midi_sel == 2) ? UI_ACCENT : UI_TEXT);
     }
 
-    draw_battery_indicator();
     glo_drawn_hash = hash;
 }
 static void draw_toast_overlay(void)
 {
     if (toast_start_ms && (fm1_ms - toast_start_ms < toast_duration_ms)) {
-        int32_t bh = 24;
-        int32_t by = (240 - bh) / 2;  /* Center vertically */
-        /* Draw full black background */
-        lcd_fill(0, by, 240, by + bh, C_BLACK);
-        /* Draw green or red text on top via the small canvas (cv_begin/cv_text/cv_blit).
-         * Without cv_blit the cv_text pixels never reach the LCD. */
-        int32_t tw = text_w(toast_font, toast_msg);
-        if (tw > 0) {
-            cv_begin((uint32_t)tw + 4u, (uint32_t)toast_font->h, C_BLACK);
-            cv_text(2, 0, toast_font, toast_msg,
-                    toast_type == 1 ? UI_COLOR_GREEN :
-                    toast_type == 2 ? UI_COLOR_RED : UI_COLOR_BG);
-            cv_blit(10, by + 4);
-        }
+        uint16_t fg = (toast_type == 1) ? UI_OK : (toast_type == 2) ? UI_DANGER : UI_ACCENT;
+        int32_t tw = text_w(&FONT_S, toast_msg);
+        int32_t pw = tw + 28;
+        if (pw > 224) pw = 224;
+        if (pw < 80) pw = 80;
+        cv_begin(240, 34, UI_BG);
+        int32_t px = (240 - pw) / 2;
+        cv_round_rect(px, 0, pw, 32, 6, UI_CARD);
+        cv_rect_outline(px, 0, pw, 32, fg);
+        cv_text(px + (pw - tw) / 2, 8, &FONT_S, toast_msg, fg);
+        cv_blit(0, 104);
     } else if (toast_start_ms && (fm1_ms - toast_start_ms >= toast_duration_ms)) {
         toast_start_ms = 0;
         glo_drawn_hash = ~0u;
         home_drawn = edit_drawn = fx_drawn = env_drawn = osc_drawn = lfo_drawn = ui_menu_page_drawn = ~0u;
+        batt_dirty = 1u;
     }
 }
 
@@ -1212,10 +1201,17 @@ static void synth_recall_snapshot(preset_category_t cat, const snapshot_preset_t
 
 static void draw_save_screen(uint32_t blink_on)
 {
+    static uint32_t last_pm_state = 99u;
+    uint32_t cur_state = (uint32_t)preset_manager_get_state();
+    if (cur_state != last_pm_state) {
+        last_pm_state = cur_state;
+        batt_dirty = 1u;
+    }
     preset_manager_render(blink_on);
 }
 static void draw_fx_screen(uint32_t blink_on)
 {
+    if (fx_drawn == ~0u) batt_dirty = 1u;
     if (ui_fx_subpage == 0) {
         ui_draw_fx_delay_page(fx_delay_sync, fx_delay_div, stereo_fx.delay_ms,
                               stereo_fx.delay_clamped, clock_engine.ext_locked,
@@ -1225,13 +1221,12 @@ static void draw_fx_screen(uint32_t blink_on)
     } else {
         ui_draw_fx_send_page(fx_send_lvl, fx_send_pan, fx_send_row, blink_on, &fx_drawn);
     }
-    draw_battery_indicator();
 }
 
 static void draw_osc_screen(uint32_t blink_on)
 {
+    if (osc_drawn == ~0u) batt_dirty = 1u;
     ui_draw_osc_page(osc_wav, osc_spw, osc_drf, osc_row, blink_on, &osc_drawn);
-    draw_battery_indicator();
 }
 
 static void ui_reset_fx_page(void)
