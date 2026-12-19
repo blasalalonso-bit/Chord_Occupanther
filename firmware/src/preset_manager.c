@@ -12,13 +12,19 @@ void *memcpy(void *d, const void *s, unsigned n);
 
 /* Global preset memory buffers */
 
-/* One flash slot holds 8 patch presets (8 x 445 B = 3560 B <= SLOT_MAX 16372 B).
- * The previous whole-bank save (64 x 445 B = 28,480 B) exceeded a single slot and
- * was silently rejected by area_save(), so patches never persisted and every save
- * targeted slot 0, which holds the factory INIT PATCH. */
-#define PRESETS_PER_SLOT 8u
-#define PATCH_SLOT_OF(preset) ((preset) / PRESETS_PER_SLOT)
+/* One flash slot holds 16 patch presets (16 x 552 B = 8832 B <= SLOT_MAX 16372 B).
+ * All 64 patches occupy flash slots 0..3; the chord bank occupies flash slot 4
+ * (freeing slots 5..7 for future expansion). Previously patches occupied slots 0..7
+ * and collided with the chord bank in slot 1. */
+#define PRESETS_PER_SLOT  16u
+#define PATCH_SLOT_COUNT  (TOTAL_PATCH_PRESETS / PRESETS_PER_SLOT)
+#define PATCH_SLOT_OF(preset) ((uint32_t)(preset) / PRESETS_PER_SLOT)
+#define CHORD_FLASH_SLOT  4u
 
+_Static_assert((TOTAL_PATCH_PRESETS % PRESETS_PER_SLOT) == 0u,
+               "patch bank must divide evenly into flash slots");
+_Static_assert(PATCH_SLOT_COUNT <= CHORD_FLASH_SLOT && CHORD_FLASH_SLOT < NSLOT,
+               "chord flash slot must not overlap patch slots");
 _Static_assert(PRESETS_PER_SLOT * sizeof(patch_preset_t) <= SLOT_MAX,
                "patch slot must fit one flash slot");
 _Static_assert(TOTAL_CHORD_PRESETS * sizeof(chord_preset_t) <= SLOT_MAX,
@@ -27,7 +33,7 @@ _Static_assert(TOTAL_MODULES * TOTAL_SNAPSHOT_PRESETS * sizeof(snapshot_preset_t
                "snapshot bank must fit one flash sector");
 static patch_preset_t g_patch_bank[TOTAL_PATCH_PRESETS] __attribute__((aligned(4)));
 static chord_preset_t g_chord_bank[TOTAL_CHORD_PRESETS] __attribute__((aligned(4)));
-/* Snapshots: 5 modules x 8 slots */
+/* Snapshots: 6 modules x 8 slots */
 static snapshot_preset_t g_snapshot_bank[TOTAL_MODULES][TOTAL_SNAPSHOT_PRESETS] __attribute__((aligned(4)));
 
 /* State Machine Variables */
@@ -183,10 +189,11 @@ int16_t find_next_available_slot(int16_t current_slot)
     return find_next_available_category_slot(g_category, current_slot);
 }
 
-/* Write one flash slot holding 8 patch presets to flash.
- * Slot s stores presets [8*s .. 8*s+7]; all 8 are already in RAM. */
+/* Write one flash slot holding 16 patch presets to flash.
+ * Slot s (0..PATCH_SLOT_COUNT-1) stores presets [16*s .. 16*s+15]; all are in RAM. */
 static int save_patch_slot(uint32_t slot)
 {
+    if (slot >= PATCH_SLOT_COUNT) return -1;
     return slot_save(slot, &g_patch_bank[slot * PRESETS_PER_SLOT],
                      (uint32_t)(PRESETS_PER_SLOT * sizeof(patch_preset_t)));
 }
@@ -217,13 +224,13 @@ void execute_category_save(preset_category_t cat, int16_t target_slot, const cha
         if (g_patch_capture_fn) {
             g_patch_capture_fn(p);
         } else if (g_legacy_capture_fn) {
-            int16_t params[32];
+            int16_t params[38];
             g_legacy_capture_fn(params);
             memcpy(p->synth_parameters, params, sizeof(params));
         }
         p->checksum = calculate_preset_checksum(p, (uint32_t)sizeof(patch_preset_t));
 
-        /* One flash slot holds 8 patch presets: write the slot that owns target_slot */
+        /* One flash slot holds 16 patch presets: write the slot that owns target_slot */
         if (save_patch_slot(PATCH_SLOT_OF(target_slot)) != 0)
             return;
     } else if (cat == PRESET_CAT_CHORD) {
@@ -248,7 +255,7 @@ void execute_category_save(preset_category_t cat, int16_t target_slot, const cha
         }
         p->checksum = calculate_preset_checksum(p, (uint32_t)sizeof(chord_preset_t));
 
-        if (slot_save(1, g_chord_bank, (uint32_t)sizeof(g_chord_bank)) != 0)
+        if (slot_save(CHORD_FLASH_SLOT, g_chord_bank, (uint32_t)sizeof(g_chord_bank)) != 0)
             return;
     } else {
         int m = get_module_index(cat);
@@ -299,7 +306,7 @@ bool execute_category_load(preset_category_t cat, int16_t target_slot)
         if (g_patch_recall_fn) {
             g_patch_recall_fn(p);
         } else if (g_legacy_recall_fn) {
-            int16_t params[32];
+            int16_t params[38];
             memcpy(params, p->synth_parameters, sizeof(params));
             g_legacy_recall_fn(params, p->name);
         }
@@ -374,7 +381,7 @@ void preset_sysex_import_chord(int16_t slot, const chord_preset_t *in_chord)
     memcpy(&g_chord_bank[slot], in_chord, sizeof(chord_preset_t));
     g_chord_bank[slot].flags = PRESET_FLAG_USED;
     g_chord_bank[slot].checksum = calculate_preset_checksum(&g_chord_bank[slot], (uint32_t)sizeof(chord_preset_t));
-    if (slot_save(1, g_chord_bank, (uint32_t)sizeof(g_chord_bank)) != 0) return;
+    if (slot_save(CHORD_FLASH_SLOT, g_chord_bank, (uint32_t)sizeof(g_chord_bank)) != 0) return;
     g_saved_flash_ms = fm1_ms;
     g_last_drawn_hash = ~0u;
 }
@@ -534,13 +541,13 @@ void preset_manager_init(preset_capture_fn_t legacy_capture, preset_recall_fn_t 
     g_cursor_pos = 0;
     g_last_drawn_hash = ~0u;
 
-    /* 1. Load Patch presets from flash, one slot per 8 presets */
-    for (int16_t s = 0; s < NSLOT; s++) {
-        if (slot_load(s, &g_patch_bank[(uint32_t)s * PRESETS_PER_SLOT],
+    /* 1. Load Patch presets from flash slots 0..PATCH_SLOT_COUNT-1 (16 presets per slot) */
+    for (uint32_t s = 0; s < PATCH_SLOT_COUNT; s++) {
+        if (slot_load(s, &g_patch_bank[s * PRESETS_PER_SLOT],
                       (uint32_t)(PRESETS_PER_SLOT * sizeof(patch_preset_t))) != 0) {
             /* slot empty or corrupt: slot_load leaves rubbish on failure, so clear it */
-            for (int16_t i = 0; i < PRESETS_PER_SLOT; i++) {
-                int16_t p = (int16_t)(s * PRESETS_PER_SLOT + i);
+            for (uint32_t i = 0; i < PRESETS_PER_SLOT; i++) {
+                uint32_t p = s * PRESETS_PER_SLOT + i;
                 memset(&g_patch_bank[p], 0, sizeof(patch_preset_t));
                 g_patch_bank[p].flags = 0;
             }
@@ -560,8 +567,8 @@ void preset_manager_init(preset_capture_fn_t legacy_capture, preset_recall_fn_t 
         preset_init_default(&g_patch_bank[0], true);
     }
 
-    /* 2. Load Chord presets from flash slot 1 */
-    if (slot_load(1, g_chord_bank, (uint32_t)sizeof(g_chord_bank)) != 0) {
+    /* 2. Load Chord presets from flash slot CHORD_FLASH_SLOT */
+    if (slot_load(CHORD_FLASH_SLOT, g_chord_bank, (uint32_t)sizeof(g_chord_bank)) != 0) {
         for (int16_t i = 0; i < TOTAL_CHORD_PRESETS; i++) {
             memset(&g_chord_bank[i], 0, sizeof(chord_preset_t));
             g_chord_bank[i].flags = 0;
@@ -753,7 +760,7 @@ void preset_manager_handle_buttons(uint32_t b)
                 for (int16_t i = 0; i < TOTAL_PATCH_PRESETS; i++) {
                     preset_init_default(&g_patch_bank[i], i == 0);
                 }
-                for (int16_t s = 0; s < NSLOT; s++) {
+                for (uint32_t s = 0; s < PATCH_SLOT_COUNT; s++) {
                     save_patch_slot(s);
                 }
 
@@ -768,7 +775,7 @@ void preset_manager_handle_buttons(uint32_t b)
                 c0->name[PRESET_NAME_LEN] = '\0';
                 chord_mapper_factory_init(&c0->chord_map);
                 c0->checksum = calculate_preset_checksum(c0, (uint32_t)sizeof(chord_preset_t));
-                slot_save(1, g_chord_bank, (uint32_t)sizeof(g_chord_bank));
+                slot_save(CHORD_FLASH_SLOT, g_chord_bank, (uint32_t)sizeof(g_chord_bank));
 
                 for (int m = 0; m < TOTAL_MODULES; m++) {
                     for (int s = 0; s < TOTAL_SNAPSHOT_PRESETS; s++) {

@@ -6,8 +6,10 @@
 #include <stdio.h>
 
 /* Mock hardware hooks for testing preset_manager logic */
-static uint8_t mock_flash_slot0[32768];
-static uint8_t mock_flash_slot1[32768];
+#ifndef NSLOT
+#define NSLOT 8u
+#endif
+static uint8_t mock_flash_slots[NSLOT][16384];
 static uint8_t mock_flash_blob0[4096];
 static int mock_slot_load_rc = 0;
 static int mock_slot_save_rc = 0;
@@ -15,27 +17,15 @@ static int mock_blob_load_rc = 0;
 static int mock_blob_save_rc = 0;
 
 static int slot_load(uint32_t i, void *p, uint32_t n) {
-    if (mock_slot_load_rc != 0) return -1;
-    if (i == 0) {
-        memcpy(p, mock_flash_slot0, n);
-        return 0;
-    } else if (i == 1) {
-        memcpy(p, mock_flash_slot1, n);
-        return 0;
-    }
-    return -1;
+    if (mock_slot_load_rc != 0 || i >= NSLOT || n > sizeof(mock_flash_slots[0])) return -1;
+    memcpy(p, mock_flash_slots[i], n);
+    return 0;
 }
 
 static int slot_save(uint32_t i, const void *p, uint32_t n) {
-    if (mock_slot_save_rc != 0) return -1;
-    if (i == 0) {
-        memcpy(mock_flash_slot0, p, n);
-        return 0;
-    } else if (i == 1) {
-        memcpy(mock_flash_slot1, p, n);
-        return 0;
-    }
-    return -1;
+    if (mock_slot_save_rc != 0 || i >= NSLOT || n > sizeof(mock_flash_slots[0])) return -1;
+    memcpy(mock_flash_slots[i], p, n);
+    return 0;
 }
 
 static int blob_load(uint32_t i, void *p, uint32_t n) {
@@ -87,15 +77,15 @@ enum { ENC_SELECT = 0, ENC_ALGORITHM = 1, ENC_KNOB1 = 2, ENC_KNOB2 = 3, ENC_KNOB
 #include "preset_manager.c"
 
 /* Mock capture and recall */
-static int16_t g_test_captured[32];
-static int16_t g_test_recalled[32];
+static int16_t g_test_captured[38];
+static int16_t g_test_recalled[38];
 static char g_test_recalled_name[PRESET_NAME_LEN + 1];
 
-static void test_capture(int16_t params[32]) {
+static void test_capture(int16_t params[38]) {
     memcpy(params, g_test_captured, sizeof(g_test_captured));
 }
 
-static void test_recall(const int16_t params[32], const char *name) {
+static void test_recall(const int16_t params[38], const char *name) {
     memcpy(g_test_recalled, params, sizeof(g_test_recalled));
     if (name) {
         strncpy(g_test_recalled_name, name, sizeof(g_test_recalled_name) - 1);
@@ -308,7 +298,26 @@ int main(void)
     assert(execute_category_load(PRESET_CAT_OSC, 0) == true);
     preset_manager_close();
 
-    /* 9. Test Render does not crash */
+    /* 9. Regression test: patches (slots 0..3) and chords (slot 4) do not collide */
+    g_test_captured[0] = 100; execute_preset_save(8,  "PATCH SLOT0_8   ");
+    g_test_captured[0] = 101; execute_preset_save(16, "PATCH SLOT1_16  ");
+    g_test_captured[0] = 102; execute_preset_save(32, "PATCH SLOT2_32  ");
+    g_test_captured[0] = 103; execute_preset_save(48, "PATCH SLOT3_48  ");
+    execute_category_save(PRESET_CAT_CHORD, 2, "CHORD SLOT4_2   ");
+
+    /* Re-initialize from mock flash to prove persistence across all non-overlapping slots */
+    mock_slot_load_rc = 0;
+    mock_blob_load_rc = 0;
+    preset_manager_init(test_capture, test_recall);
+
+    assert(execute_preset_load(8)  && g_test_recalled[0] == 100 && strncmp(g_test_recalled_name, "PATCH SLOT0_8",  13) == 0);
+    assert(execute_preset_load(16) && g_test_recalled[0] == 101 && strncmp(g_test_recalled_name, "PATCH SLOT1_16", 14) == 0);
+    assert(execute_preset_load(32) && g_test_recalled[0] == 102 && strncmp(g_test_recalled_name, "PATCH SLOT2_32", 14) == 0);
+    assert(execute_preset_load(48) && g_test_recalled[0] == 103 && strncmp(g_test_recalled_name, "PATCH SLOT3_48", 14) == 0);
+    assert(execute_category_load(PRESET_CAT_CHORD, 2));
+    assert(strncmp(g_chord_bank[2].name, "CHORD SLOT4_2", 13) == 0);
+
+    /* 10. Test Render does not crash */
     preset_manager_open_category(PRESET_CAT_PATCH);
     preset_manager_render(1);
     preset_manager_render(0);

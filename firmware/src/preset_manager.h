@@ -45,7 +45,7 @@ typedef enum {
     UI_STATE_SYSEX_DUMP
 } preset_ui_state_t;
 
-/* 1. Full Patch Preset Structure (Flash Slot 0) */
+/* 1. Full Patch Preset Structure (Flash Slots 0..3, 16 patches per slot) */
 typedef struct {
     char name[PRESET_NAME_LEN + 1];
     uint8_t version;
@@ -61,7 +61,7 @@ typedef struct {
 /* Backwards-compatibility alias */
 typedef patch_preset_t preset_t;
 
-/* 2. Chord Preset Structure (Flash Slot 1) */
+/* 2. Chord Preset Structure (Flash Slot 4) */
 typedef struct {
     char name[PRESET_NAME_LEN + 1];
     uint8_t version;

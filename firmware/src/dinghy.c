@@ -2141,8 +2141,8 @@ static void synth_capture_snapshot(preset_category_t cat, snapshot_preset_t *pre
                 preset->params[8 + k] = (int16_t)lfo1_pan[k];
             }
             /* Pack lfo1_shape (0-4) and lfo1_rate_hz10 (1-250) into params[12]
-             * shape uses low 3 bits, rate uses bits 3-10 (rate*2/512 fits in 8 bits) */
-            preset->params[12] = (int16_t)((lfo1_shape & 7) | ((lfo1_rate_hz10 * 2 / 512) << 3));
+             * shape uses bits 0-2, raw rate_hz10 fits directly in bits 3-10 */
+            preset->params[12] = (int16_t)((lfo1_shape & 7u) | (((uint16_t)lfo1_rate_hz10 & 0xFFu) << 3));
             /* Pack lfo1_delay_idx (0-48) and lfo2_delay_idx (0-48) into params[13]
              * lfo1_delay_idx in bits 0-5, lfo2_delay_idx in bits 6-11 */
             preset->params[13] = (int16_t)((lfo1_delay_idx & 0x3F) | ((lfo2_delay_idx & 0x3F) << 6));
@@ -2245,9 +2245,9 @@ static void synth_recall_snapshot(preset_category_t cat, const snapshot_preset_t
         }
         case PRESET_CAT_LFO: {
             /* Unpack lfo1_shape and lfo1_rate_hz10 from params[12]
-             * shape is in low 3 bits, rate is in bits 3-10 scaled back */
-            lfo1_shape = (uint8_t)(preset->params[12] & 7);
-            lfo1_rate_hz10 = (uint16_t)((preset->params[12] >> 3) * 512 / 2);
+             * shape is in bits 0-2, raw rate_hz10 is in bits 3-10 */
+            lfo1_shape = (uint8_t)(preset->params[12] & 7u);
+            lfo1_rate_hz10 = (uint16_t)(((uint16_t)preset->params[12] >> 3) & 0xFFu);
             /* Clamp rate to valid range */
             if (lfo1_rate_hz10 < 1) lfo1_rate_hz10 = 1;
             if (lfo1_rate_hz10 > 250) lfo1_rate_hz10 = 250;
