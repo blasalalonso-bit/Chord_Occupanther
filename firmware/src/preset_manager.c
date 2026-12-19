@@ -31,10 +31,15 @@ _Static_assert(TOTAL_CHORD_PRESETS * sizeof(chord_preset_t) <= SLOT_MAX,
                "chord bank must fit one flash slot");
 _Static_assert(TOTAL_MODULES * TOTAL_SNAPSHOT_PRESETS * sizeof(snapshot_preset_t) <= SECTOR_MAX,
                "snapshot bank must fit one flash sector");
-static patch_preset_t g_patch_bank[TOTAL_PATCH_PRESETS] __attribute__((aligned(4)));
-static chord_preset_t g_chord_bank[TOTAL_CHORD_PRESETS] __attribute__((aligned(4)));
+#if defined(DINGHY_HOST)
+#define PRESET_POOL_ATTR __attribute__((aligned(4)))
+#else
+#define PRESET_POOL_ATTR __attribute__((section(".pool"), aligned(4)))
+#endif
+static patch_preset_t g_patch_bank[TOTAL_PATCH_PRESETS] PRESET_POOL_ATTR;
+static chord_preset_t g_chord_bank[TOTAL_CHORD_PRESETS] PRESET_POOL_ATTR;
 /* Snapshots: 6 modules x 8 slots */
-static snapshot_preset_t g_snapshot_bank[TOTAL_MODULES][TOTAL_SNAPSHOT_PRESETS] __attribute__((aligned(4)));
+static snapshot_preset_t g_snapshot_bank[TOTAL_MODULES][TOTAL_SNAPSHOT_PRESETS] PRESET_POOL_ATTR;
 
 /* State Machine Variables */
 static preset_category_t g_category = PRESET_CAT_PATCH;

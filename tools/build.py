@@ -9,7 +9,7 @@ Outputs in build/: Chord_Occupanther.bin (app), loader/ota.bin (update loader),
 Chord_Occupanther.fwsc (package). See README.md for the toolchain and the SDK.
 
 --board smk37 (or BOARD=smk37) builds for the M-Vave SMK-37 (docs/SMK37.md): -DBOARD_SMK37=1 for the app and the
-loader, identity SMK-37 Pro_990 (release X.Y: SMK-37 Pro_99Y), the SMK flash layout (fm1pkg_make.py, app slot
+loader, identity SMK-37 Pro_940 (release X.Y: SMK-37 Pro_94Y), the SMK flash layout (fm1pkg_make.py, app slot
 0x97400), the package build/Chord_Occupanther-smk37.fwsc. --model elite / mke (or MODEL=) with smk37: the same build under the
 SMK-37 Elite's or the MKE-P37's model name (identity, loader and update record; -DSMK_MODEL), so M-Vave's updater
 still takes that unit's factory package: Chord_Occupanther-smk37-elite.fwsc, -mke.fwsc. The default stays the FM-1.
@@ -55,13 +55,13 @@ SDK_SHA256 = {
 }
 
 BOARD = "fm1"                       # fm1 (default) or smk37: BOARD env or --board
-BOARD_PREFIX = {"fm1": "FM-1_99", "smk37": "SMK-37 Pro_99"}   # identity: prefix + minor (0: a dev build)
+BOARD_PREFIX = {"fm1": "FM-1_94", "smk37": "SMK-37 Pro_94"}   # identity: prefix + minor (0: a dev build)
 BOARD_DEFS = {"fm1": [], "smk37": ["-DBOARD_SMK37=1"]}
 MODELS = {"pro": "SMK-37 Pro", "elite": "SMK-37 Elite", "mke": "MKE-P37"}   # smk37: one keyboard, three names
-DATA_FAMILY = "DINGHY"              # the SMK store's owner tag (store.h): 1..7 of A-Z 0-9. Your fork: your own
-SCREEN_NAME = "Chord_Occupanther"              # the update loader's screen (FM-1, ldr_screen.c): the name and its colour (RGB565)
+DATA_FAMILY = "CHOC"                # the SMK store's owner tag (store.h): 1..7 of A-Z 0-9
+SCREEN_NAME = "Chord_Occupanther"   # the update loader's screen (FM-1, ldr_screen.c): the name and its colour (RGB565)
 SCREEN_COLOUR = 0xB47F              # lilac, #B48CFF
-PRODUCT = "FM-1_990"                # Chord_Occupanther: 99N (OUR_LOADER in the installer wants FM-1_9NN). Your fork: pick your own
+PRODUCT = "FM-1_940"                # Chord_Occupanther: 94N (OUR_LOADER in the installer wants FM-1_9NN)
 VERSION = None                      # APP_VER for release builds
 
 
@@ -299,7 +299,7 @@ def mmio_check():
 def main():
     global PRODUCT, VERSION, BOARD, APP_SLOT
     ap = argparse.ArgumentParser()
-    ap.add_argument("--release", metavar="X.Y", help="release build: identity FM-1_99Y, version string X.Y")
+    ap.add_argument("--release", metavar="X.Y", help="release build: identity FM-1_94Y, version string X.Y")
     ap.add_argument("--board", choices=sorted(BOARD_PREFIX), default=None,
                     help="target board: fm1 (default) or smk37 (default: $BOARD, else fm1)")
     ap.add_argument("--model", choices=sorted(MODELS), default=None,

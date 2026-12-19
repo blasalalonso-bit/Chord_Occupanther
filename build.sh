@@ -18,5 +18,5 @@ if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
     docker info >/dev/null 2>&1 || { echo "build.sh: Docker is not running"; exit 1; }
 fi
 "$PY" tools/build.py "$@"
-[ build/Chord_Occupanther.fwsc -ef build/dinghy.fwsc ] || cp build/Chord_Occupanther.fwsc build/dinghy.fwsc
-[ build/Chord_Occupanther.bin -ef build/dinghy.bin ] || cp build/Chord_Occupanther.bin build/dinghy.bin
+[ ! -f build/Chord_Occupanther.fwsc ] || [ build/Chord_Occupanther.fwsc -ef build/dinghy.fwsc ] || cp build/Chord_Occupanther.fwsc build/dinghy.fwsc
+[ ! -f build/Chord_Occupanther.bin ] || [ build/Chord_Occupanther.bin -ef build/dinghy.bin ] || cp build/Chord_Occupanther.bin build/dinghy.bin
