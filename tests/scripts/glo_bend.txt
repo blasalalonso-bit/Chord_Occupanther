@@ -1,0 +1,49 @@
+# Test GLO Page0 (BEND) two-mode pitch bend:
+# - Param 0 (Mode) is always selected and blinks
+# - ENC_SELECT is voided (does not toggle or select slots)
+# - Only ENC_ALGORITHM toggles Mode (semitones <-> cents)
+# - ENC_KNOB1-4 adjusts bend_depths (-12..+12 st) in semitone mode
+# - ENC_KNOB1-4 adjusts bend_cents (-100..+100 ct) in cents mode
+# - BTN_GLO long-press resets all bend values to 0 and mode to semitones
+
+# 1. Open GLO menu with BTN_GLO (btn 7) -> subpage 0 (BEND), Mode: semitones blinks
+100 btn 7
+200 shot
+
+# 2. ENC_SELECT (enc 0) has no effect on mode or slots
+300 enc 0 1
+400 shot
+
+# 3. ENC_ALGORITHM (enc 1) toggles mode to cents (Mode: cents blinks)
+500 enc 1 1
+600 shot
+
+# 4. In cents mode: adjust V1 cents with ENC_KNOB1 (enc 2, step down: 100 -> 90)
+700 enc 2 -1
+800 shot
+
+# 5. In cents mode: adjust V2 cents with ENC_KNOB2 (enc 3, step down through 0 to negative)
+900 enc 3 -18
+1000 shot
+
+# 6. ENC_ALGORITHM toggles mode back to semitones (Mode: semitones blinks)
+1100 enc 1 1
+1200 shot
+
+# 7. In semitone mode: adjust V1 with ENC_KNOB1 (enc 2, +2 -> +4 st)
+1300 enc 2 2
+1400 shot
+
+# 8. In semitone mode: adjust V3 with ENC_KNOB3 (enc 4, +2 -> -1 st)
+1500 enc 4 -3
+1600 shot
+
+# 9. Long-press BTN_GLO (>= 600 ms) resets all bend values to 0 and mode to semitones
+1700 btndown 7
+2400 btnup 7
+2500 shot
+
+# 10. Close GLO menu
+2600 btn 7
+2700 shot
+2800 end

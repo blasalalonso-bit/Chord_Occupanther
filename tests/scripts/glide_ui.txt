@@ -1,0 +1,32 @@
+# Test EDIT menu Voice page: BTN_EDIT (btn 6), ENC_SELECT (enc 0), ENC_KNOB1..4 (enc 2..5)
+# 1. Open EDIT menu (page 1: VOICE)
+100 btn 6
+200 shot
+
+# 2. Cycle row from Lvl (0) -> Pan (1)
+300 enc 0 1
+400 shot
+
+# 3. Cycle row from Pan (1) -> Gld (2)
+500 enc 0 1
+600 shot
+
+# 4. Turn on Glide for Voice 3 (ENC_KNOB3 = enc 4)
+700 enc 4 1
+800 shot
+
+# 5. Turn on Glide for Voice 1 (ENC_KNOB1 = enc 2)
+900 enc 2 1
+1000 shot
+
+# 6. Play note to test glide integration
+1100 midi 90 60 100
+1300 midi 90 67 100
+1600 midi 80 60 0
+1600 midi 80 67 0
+1800 shot
+
+# Return home
+1900 btn 8
+2000 shot
+2100 end

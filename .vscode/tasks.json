@@ -1,0 +1,385 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Build Stereo FX regression",
+			"type": "shell",
+			"command": "gcc",
+			"args": [
+				"-O2",
+				"-Wall",
+				"-Ifirmware/src",
+				"-o",
+				"build/host/stereo_fx_feedback_test.exe",
+				"tests/stereo_fx_test.c"
+			]
+		},
+		{
+			"label": "Check FX patch whitespace",
+			"type": "shell",
+			"command": "git",
+			"args": [
+				"-c",
+				"safe.directory=//wsl.localhost/Ubuntu/home/blasala/Chord_Occupanther",
+				"diff",
+				"--check"
+			]
+		},
+		{
+			"label": "Compile updated FX regression",
+			"type": "shell",
+			"command": "gcc",
+			"args": [
+				"-O2",
+				"-Wall",
+				"-DDINGHY_HOST",
+				"-Ifirmware/src",
+				"-o",
+				"build/host/stereo_fx_feedback_test.exe",
+				"tests/stereo_fx_test.c"
+			]
+		},
+		{
+			"label": "Run updated FX regression",
+			"type": "shell",
+			"command": "build/host/stereo_fx_feedback_test.exe"
+		},
+		{
+			"label": "Compile host firmware after master mix",
+			"type": "shell",
+			"command": "gcc",
+			"args": [
+				"-O2",
+				"-Wall",
+				"-Wno-unused-function",
+				"-DDINGHY_HOST",
+				"-Ifirmware/hal",
+				"-Ifirmware/src",
+				"-Ifirmware/gen",
+				"-o",
+				"build/host/dinghy-master-mix.exe",
+				"firmware/src/dinghy.c"
+			]
+		},
+		{
+			"label": "Compile FX test after master mix",
+			"type": "shell",
+			"command": "gcc",
+			"args": [
+				"-O2",
+				"-Wall",
+				"-DDINGHY_HOST",
+				"-Ifirmware/src",
+				"-o",
+				"build/host/stereo_fx-master-mix.exe",
+				"tests/stereo_fx_test.c"
+			]
+		},
+		{
+			"label": "Check master mix diff whitespace",
+			"type": "shell",
+			"command": "git",
+			"args": [
+				"-c",
+				"safe.directory=//wsl.localhost/Ubuntu/home/blasala/Chord_Occupanther",
+				"diff",
+				"--check"
+			]
+		},
+		{
+			"label": "Run FX regression after master mix",
+			"type": "shell",
+			"command": "build/host/stereo_fx-master-mix.exe"
+		},
+		{
+			"label": "Run host audio after master mix",
+			"type": "shell",
+			"command": "build/host/dinghy-master-mix.exe",
+			"args": [
+				"build/host/master-mix"
+			]
+		},
+		{
+			"label": "Clean master mix test outputs",
+			"type": "shell",
+			"command": "rm",
+			"args": [
+				"-f",
+				"build/host/stereo_fx-master-mix.exe",
+				"build/host/dinghy-master-mix.exe",
+				"build/host/master-mix.wav",
+				"build/host/master-mix-1000.ppm",
+				"build/host/master-mix-3000.ppm"
+			]
+		},
+		{
+			"label": "Check final master mix whitespace",
+			"type": "shell",
+			"command": "git",
+			"args": [
+				"-c",
+				"safe.directory=//wsl.localhost/Ubuntu/home/blasala/Chord_Occupanther",
+				"diff",
+				"--check"
+			]
+		},
+		{
+			"label": "Inspect master mix diff",
+			"type": "shell",
+			"command": "git",
+			"args": [
+				"-c",
+				"safe.directory=//wsl.localhost/Ubuntu/home/blasala/Chord_Occupanther",
+				"diff",
+				"--",
+				"firmware/src/dinghy.c",
+				"docs/API.md"
+			]
+		},
+		{
+			"label": "Run requested stereo FX tests",
+			"type": "shell",
+			"command": "bash",
+			"args": [
+				"-lc",
+				"cd /home/blasala/Chord_Occupanther && mkdir -p build/host && for test in stereo_fx_bypass_test stereo_fx_test; do if [ \"$test\" = stereo_fx_bypass_test ]; then source=tests/stereo_fx_bypass_test.c; else source=tests/stereo_fx_test.c; fi; printf \"%s compile: \" \"$test\"; output=$(gcc -O2 -Wall -DDINGHY_HOST -Ifirmware/src \"$source\" -o \"build/host/$test\" 2>&1); status=$?; if [ $status -ne 0 ]; then printf \"FAIL (exit %s)\\n%s\\n\" \"$status\" \"$output\"; continue; fi; printf \"PASS\\n\"; printf \"%s run: \" \"$test\"; output=$(\"build/host/$test\" 2>&1); status=$?; if [ $status -ne 0 ]; then printf \"FAIL (exit %s)\\n%s\\n\" \"$status\" \"$output\"; else printf \"PASS\\n\"; fi; done"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Run requested stereo FX tests via WSL",
+			"type": "shell",
+			"command": "wsl.exe",
+			"args": [
+				"-d",
+				"Ubuntu",
+				"--",
+				"bash",
+				"-lc",
+				"cd /home/blasala/Chord_Occupanther && mkdir -p build/host && for test in stereo_fx_bypass_test stereo_fx_test; do if [ \"$test\" = stereo_fx_bypass_test ]; then source=tests/stereo_fx_bypass_test.c; else source=tests/stereo_fx_test.c; fi; printf \"%s compile: \" \"$test\"; output=$(gcc -O2 -Wall -DDINGHY_HOST -Ifirmware/src \"$source\" -o \"build/host/$test\" 2>&1); status=$?; if [ $status -ne 0 ]; then printf \"FAIL (exit %s)\\n%s\\n\" \"$status\" \"$output\"; continue; fi; printf \"PASS\\n\"; printf \"%s run: \" \"$test\"; output=$(\"build/host/$test\" 2>&1); status=$?; if [ $status -ne 0 ]; then printf \"FAIL (exit %s)\\n%s\\n\" \"$status\" \"$output\"; else printf \"PASS\\n\"; fi; done"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Compile and run requested stereo tests",
+			"type": "shell",
+			"command": "wsl.exe",
+			"args": [
+				"-d",
+				"Ubuntu",
+				"--exec",
+				"bash",
+				"-c",
+				"mkdir -p /home/blasala/Chord_Occupanther/build/host; cd /home/blasala/Chord_Occupanther; gcc -O2 -Wall -DDINGHY_HOST -Ifirmware/src tests/stereo_fx_bypass_test.c -o build/host/stereo_fx_bypass_test; build/host/stereo_fx_bypass_test; gcc -O2 -Wall -DDINGHY_HOST -Ifirmware/src tests/stereo_fx_test.c -o build/host/stereo_fx_test; build/host/stereo_fx_test"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Compile/run stereo FX test two",
+			"type": "shell",
+			"command": "wsl.exe",
+			"args": [
+				"-d",
+				"Ubuntu",
+				"--exec",
+				"bash",
+				"-c",
+				"cd /home/blasala/Chord_Occupanther; gcc -O2 -Wall -DDINGHY_HOST -Ifirmware/src tests/stereo_fx_test.c -o build/host/stereo_fx_test; build/host/stereo_fx_test"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Compile host firmware with FX bypass",
+			"type": "shell",
+			"command": "gcc",
+			"args": [
+				"-O2",
+				"-Wall",
+				"-Wno-unused-function",
+				"-DDINGHY_HOST",
+				"-Ifirmware/hal",
+				"-Ifirmware/src",
+				"-Ifirmware/gen",
+				"-o",
+				"build/host/dinghy-fx-bypass.exe",
+				"firmware/src/dinghy.c"
+			]
+		},
+		{
+			"label": "Check FX bypass patch whitespace",
+			"type": "shell",
+			"command": "git",
+			"args": [
+				"-c",
+				"safe.directory=//wsl.localhost/Ubuntu/home/blasala/Chord_Occupanther",
+				"diff",
+				"--check"
+			]
+		},
+		{
+			"label": "Compile FX bypass regression test",
+			"type": "shell",
+			"command": "gcc",
+			"args": [
+				"-O2",
+				"-Wall",
+				"-DDINGHY_HOST",
+				"-Ifirmware/src",
+				"-o",
+				"build/host/stereo_fx_bypass_test.exe",
+				"tests/stereo_fx_bypass_test.c"
+			]
+		},
+		{
+			"label": "Compile active FX regression test",
+			"type": "shell",
+			"command": "gcc",
+			"args": [
+				"-O2",
+				"-Wall",
+				"-DDINGHY_HOST",
+				"-Ifirmware/src",
+				"-o",
+				"build/host/stereo_fx_test.exe",
+				"tests/stereo_fx_test.c"
+			]
+		},
+		{
+			"label": "Run active FX regression test",
+			"type": "shell",
+			"command": "build/host/stereo_fx_test.exe"
+		},
+		{
+			"label": "Execute FX bypass regression test",
+			"type": "shell",
+			"command": "build/host/stereo_fx_bypass_test.exe"
+		},
+		{
+			"label": "Render host audio with FX bypass",
+			"type": "shell",
+			"command": "build/host/dinghy-fx-bypass.exe",
+			"args": [
+				"build/host/fx-bypassed"
+			]
+		},
+		{
+			"label": "Final FX bypass whitespace check",
+			"type": "shell",
+			"command": "git",
+			"args": [
+				"-c",
+				"safe.directory=//wsl.localhost/Ubuntu/home/blasala/Chord_Occupanther",
+				"diff",
+				"--check"
+			]
+		},
+		{
+			"label": "Remove FX bypass outputs",
+			"type": "shell",
+			"command": "rm",
+			"args": [
+				"-f",
+				"build/host/dinghy-fx-bypass.exe",
+				"build/host/stereo_fx_bypass_test.exe",
+				"build/host/stereo_fx_test.exe",
+				"build/host/fx-bypassed.wav",
+				"build/host/fx-bypassed-1000.ppm",
+				"build/host/fx-bypassed-3000.ppm"
+			]
+		},
+		{
+			"label": "Build default FX bypass test",
+			"type": "shell",
+			"command": "gcc",
+			"args": [
+				"-O2",
+				"-Wall",
+				"-DDINGHY_HOST",
+				"-Ifirmware/src",
+				"-o",
+				"build/host/stereo_fx_bypass_test.exe",
+				"tests/stereo_fx_bypass_test.c"
+			]
+		},
+		{
+			"label": "Build firmware with bypass",
+			"type": "shell",
+			"command": "gcc",
+			"args": [
+				"-O2",
+				"-Wall",
+				"-Wno-unused-function",
+				"-DDINGHY_HOST",
+				"-Ifirmware/hal",
+				"-Ifirmware/src",
+				"-Ifirmware/gen",
+				"-o",
+				"build/host/dinghy-fx-check.exe",
+				"firmware/src/dinghy.c"
+			]
+		},
+		{
+			"label": "Compile active stereo FX test",
+			"type": "shell",
+			"command": "gcc",
+			"args": [
+				"-O2",
+				"-Wall",
+				"-DDINGHY_HOST",
+				"-Ifirmware/src",
+				"-o",
+				"build/host/stereo_fx_active_test.exe",
+				"tests/stereo_fx_test.c"
+			]
+		},
+		{
+			"label": "Run active stereo FX test",
+			"type": "shell",
+			"command": "build/host/stereo_fx_active_test.exe"
+		},
+		{
+			"label": "Run FX bypass regression",
+			"type": "shell",
+			"command": "build/host/stereo_fx_bypass_test.exe"
+		},
+		{
+			"label": "Rebuild active stereo FX test",
+			"type": "shell",
+			"command": "gcc",
+			"args": [
+				"-O2",
+				"-Wall",
+				"-DDINGHY_HOST",
+				"-Ifirmware/src",
+				"-o",
+				"build/host/stereo_fx_active_test.exe",
+				"tests/stereo_fx_test.c"
+			]
+		},
+		{
+			"label": "Execute active stereo FX test",
+			"type": "shell",
+			"command": "build/host/stereo_fx_active_test.exe"
+		},
+		{
+			"label": "Run rebuilt active stereo FX test",
+			"type": "shell",
+			"command": "build/host/stereo_fx_active_test.exe"
+		},
+		{
+			"label": "Clean FX test binaries",
+			"type": "shell",
+			"command": "rm",
+			"args": [
+				"-f",
+				"build/host/stereo_fx_active_test.exe",
+				"build/host/stereo_fx_bypass_test.exe",
+				"build/host/dinghy-fx-check.exe"
+			]
+		}
+	]
+}

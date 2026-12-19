@@ -1,0 +1,56 @@
+# Test GLO (MIDI) menu UI workflow:
+# ENC_SELECT: jumps between parameters
+# BTN_OCT-, BTN_OCT+: change discrete destination parameters
+# ENC_ALGORITHM: adjust selected parameter modulation amount
+
+# 1. Open GLO menu with BTN_GLO (btn 7)
+100 btn 7
+200 shot
+
+# 2. On parameter 0 (Midi Ch): adjust with ENC_ALGORITHM (0 -> 1 -> 2)
+300 enc 1 1
+400 enc 1 1
+500 shot
+
+# 3. Change Midi Ch with BTN_OCT+ (btn 1) and BTN_OCT- (btn 0)
+600 btn 1
+700 shot
+800 btn 0
+900 shot
+
+# 4. Jump to parameter 1 (CC11) via ENC_SELECT (enc 0)
+1000 enc 0 1
+1100 shot
+
+# 5. Change CC11 discrete destination with BTN_OCT+ (btn 1: off -> voice cutoff -> lfo1 rate)
+1200 btn 1
+1300 shot
+1400 btn 1
+1500 shot
+
+# 6. Adjust CC11 modulation amount with ENC_ALGORITHM (enc 1: +100% -> +80%)
+1600 enc 1 -4
+1700 shot
+
+# 7. Jump to parameter 2 (Aftertouch) via ENC_SELECT
+1800 enc 0 1
+1900 shot
+
+# 8. Change Aftertouch destination with BTN_OCT+ (btn 1) and adjust amount with ENC_ALGORITHM
+2000 btn 1
+2100 enc 1 -6
+2200 shot
+
+# 9. Jump to parameter 3 (Pitch bend) via ENC_SELECT
+2300 enc 0 1
+2400 shot
+
+# 10. Change Pitch bend destination with BTN_OCT+ and adjust amount with ENC_ALGORITHM
+2500 btn 1
+2600 enc 1 -4
+2700 shot
+
+# 11. Close GLO menu with BTN_GLO
+2800 btn 7
+2900 shot
+3000 end

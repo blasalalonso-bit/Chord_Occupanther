@@ -1,0 +1,55 @@
+# Comprehensive Menu Test for FX, EDIT, SEL, ENV, HOME
+# 1. FX Menu
+100 btn 2
+150 shot
+200 enc 0 1
+250 enc 1 25
+300 shot
+350 btn 2
+400 shot
+450 enc 2 15
+500 enc 3 30
+550 shot
+600 enc 0 1
+650 enc 4 10
+700 shot
+
+# 2. EDIT Menu
+750 btn 6
+800 shot
+850 enc 0 1
+900 enc 5 10
+950 shot
+1000 btn 6
+1050 shot
+1100 enc 2 2
+1150 enc 0 1
+1200 enc 3 -10
+1250 shot
+
+# 3. SEL (OSC) Menu
+1300 btn 3
+1350 shot
+1400 enc 2 1
+1450 enc 3 2
+1500 enc 4 3
+1550 enc 0 1
+1600 enc 2 24
+1650 enc 0 1
+1700 enc 5 15
+1750 shot
+
+# 4. ENV Menu
+1800 btn 4
+1850 shot
+1900 enc 2 12
+1950 enc 0 1
+2000 enc 3 25
+2050 enc 0 1
+2100 enc 2 1
+2150 shot
+
+# 5. Return to HOME
+2200 btn 8
+2250 shot
+2300 end

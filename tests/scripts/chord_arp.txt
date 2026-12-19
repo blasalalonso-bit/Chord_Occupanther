@@ -1,0 +1,27 @@
+# HOME mapper editing, mapped chord trigger, and clocked STRUM arpeggiation.
+0 btn 8
+50 enc 2 2
+60 shot
+100 keys 128
+180 btn 10
+200 enc 1 4
+240 midi 144 60 100
+260 clock 120 24
+800 midi 128 60 0
+850 btn 10
+900 btn 8
+910 btn 6
+920 btn 1
+940 shot
+950 btn 0
+960 shot
+970 btn 6
+975 btn 2
+980 enc 2 10
+982 shot
+984 btn 1
+986 enc 0 1
+988 enc 2 2
+990 shot
+994 btn 2
+1000 end

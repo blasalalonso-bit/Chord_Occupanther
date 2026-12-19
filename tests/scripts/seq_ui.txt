@@ -1,0 +1,51 @@
+# Test Sequencer menu UI: BTN_SEQ (btn 11), ENC_SELECT (enc 0), ENC_ALGORITHM (enc 1)
+# Open Sequencer menu
+100 btn 11
+200 shot
+
+# Cycle to TimeSig (param 1) and adjust to 3/4
+300 enc 0 1
+400 enc 1 1
+500 shot
+
+# Cycle to Bars (param 2) and adjust to 2
+600 enc 0 1
+700 enc 1 1
+800 shot
+
+# Cycle to Subdiv (param 3) and adjust to 8th
+900 enc 0 1
+1000 enc 1 1
+1100 shot
+
+# Cycle back to State (param 0) and adjust to PLAY
+1200 enc 0 1
+1300 enc 1 1
+1400 shot
+
+# Toggle State to REC
+1500 enc 1 1
+1600 shot
+
+
+# Stop sequencer
+1620 enc 1 -2
+
+# Test step navigation with BTN_OCT_UP (btn 1) and BTN_OCT_DOWN (btn 0)
+1640 btn 1
+1650 shot
+1660 btn 1
+1670 shot
+1680 btn 0
+1690 shot
+
+# Test BTN_REC long-press erase (btn 13) when state=STOP
+1700 btndown 13
+1750 shot
+2350 btnup 13
+2400 shot
+
+# Close Sequencer menu
+2450 btn 11
+2500 shot
+2600 end

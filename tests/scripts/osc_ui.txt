@@ -1,0 +1,12 @@
+# Test OSC setup page UI: BTN_SEL, ENC_SELECT, ENC_ALGORITHM, Knobs 1-4
+100 btn 3
+200 shot
+300 enc 0 1
+400 shot
+500 enc 1 5
+600 shot
+700 enc 3 1
+800 shot
+900 btn 8
+1000 shot
+1100 end

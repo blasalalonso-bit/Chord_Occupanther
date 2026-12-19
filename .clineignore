@@ -1,0 +1,30 @@
+# Carpetas de compilación y binarios del microcontrolador (Jieli AC79)
+build/
+bin/
+out/
+dist/
+assets/
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+
+# Dependencias externas o SDKs pesados del fabricante (si los tienes clonados localmente)
+sdk/
+hal/
+lib/
+
+# Jieli SDK (prevent Cline from crawling thousands of lines of external vendor SDK files unless specifically requested)
+/fw-AC79_AIoT_SDK/
+/tools/toolchain/
+
+# Archivos de control de versiones y del sistema operativo
+.git/
+.DS_Store
+Thumbs.db
+
+# Registros y archivos temporales de VS Code o extensiones
+.vscode/
+*.log

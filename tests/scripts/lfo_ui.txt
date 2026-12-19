@@ -1,0 +1,23 @@
+# Test LFO menu UI: BTN_LFO (btn 5), ENC_SELECT (enc 0), Knobs 1-4 (enc 2..5), ENC_PRESETS (enc 6)
+100 btn 5
+200 shot
+300 enc 0 1
+400 enc 6 10
+500 shot
+600 btn 5
+700 shot
+800 btn 5
+900 shot
+1000 enc 6 1
+1100 shot
+1200 enc 0 1
+1300 enc 6 15
+1400 shot
+1500 enc 0 1
+1600 enc 6 1
+1700 shot
+1800 btn 8
+1900 shot
+2000 end
+
+
