@@ -47,8 +47,10 @@ $CC -Ifirmware/src -o "$OUT/juno_filter_test" tests/juno_filter_test.c
 run "Juno Filter: 4-pole TPT LPF and 4-mode HPF pre-stage" "$OUT/juno_filter_test"
 $CC -Ifirmware/src -o "$OUT/voice_filter_test" tests/voice_filter_test.c
 run "Voice filters: 1-pole LP convergence and DC blocker bias rejection" "$OUT/voice_filter_test"
+$CC -Ifirmware/src -o "$OUT/clock_engine_test" tests/clock_engine_test.c
+run "Clock engine: BPM sweep, exact ratios, delay clamping, MIDI 0xF8 lock & fallback" "$OUT/clock_engine_test"
 $CC -Ifirmware/src -o "$OUT/stereo_fx_test" tests/stereo_fx_test.c
-run "Stereo FX: delay timing, send panning, routing, feedback and bounded delay writes" "$OUT/stereo_fx_test"
+run "Stereo FX: delay timing, sync slew/clamp, Juno chorus, send panning, routing, feedback" "$OUT/stereo_fx_test"
 $CC -DFX_ZERO_FEEDBACK_DIAGNOSTIC=1 -Ifirmware/src -o "$OUT/stereo_fx_zero_feedback_mono_test" tests/stereo_fx_zero_feedback_test.c
 run "Stereo FX zero-feedback diagnostic: mono delay recirculation disabled" "$OUT/stereo_fx_zero_feedback_mono_test"
 $CC -DFX_ZERO_FEEDBACK_DIAGNOSTIC=1 -DFX_MONO_DIAGNOSTIC=0 -Ifirmware/src -o "$OUT/stereo_fx_zero_feedback_stereo_test" tests/stereo_fx_zero_feedback_test.c

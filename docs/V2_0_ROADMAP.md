@@ -123,15 +123,17 @@ Per voice (`v = 0..3`):
   - Precompute division LUTs (`1/1`, `1/2`, `1/2D`, `1/2T`, `1/4`, `1/4D`, `1/4T`, `1/8`, `1/8D`, `1/8T`, `1/16`, `1/16D`, `1/16T`, `1/32`, `1/32T`) as **exact integer ratios** (`num`, `den`) so all rate math uses **32-bit multiply/divide only** (zero 64-bit division!).
 
 ### 3.2 Tempo-Synced LFOs (`voice_lfo.c` / `.h`)
-- **Granularity:** Per-voice / per-LFO `sync_mode` (`FREE` / `SYNC`), `sync_div_idx` (`0..14`), and optional `phase_reset_on_start`.
-- **UI design note (TBD before implementing Track 3):** Design a clean, uncluttered GUI layout before editing LFO screens.
-- At block rate when `sync_mode == SYNC`, compute `inc_per_block` from `clock_engine` quarter-note period × division ratio.
+- **Granularity:** Per-voice / per-LFO 4-state mode on `LFO MODE` (Subpage 4, `L1M`/`L2M`): `FREE` (`0`), `RTRG` (`1`), `SYNC` (`2`), `S+RT` (`3`). Zero new LFO subpages.
+- In `SYNC`/`S+RT`, the `Rat` knob on `LFO 1 PV` / `LFO 2 PV` shows and edits musical divisions (`4/1..1/32`); in `FREE`/`RTRG`, it shows and edits Hz (`0.1..25.0`).
+- At block rate when `(trig_mode & 2u)`, compute `inc_per_block` from `clock_engine.quarter_inc_per_sample` × division ratio. MIDI Start (`0xFA`) resets phase on all synced LFOs.
 
 ### 3.3 Tempo-Synced Delay & Juno Chorus (`stereo_fx.h`)
-- **Delay sync:** Add `delay_sync_mode` (`MS` / `SYNC`) and `delay_div_idx`; compute target frames from `clock_engine`, clamped to `STEREO_FX_MAX_DELAY_FRAMES` (`32,940` ≈ `747 ms`). Slew delay-time changes to prevent clicks.
-- **Juno-style stereo chorus (dual-tap BBD):**
-  - Allocate short interleaved delay line in `.pool` (`2 × 512` frames = **`4,096 B`** — tiny!).
-  - Fixed-point quadrature triangle/sine LFO modulating read taps (±2–6 ms), 4 modes (`OFF` / `I` / `II` / `I+II`).
+- **FX menu layout (2 subpages kept):** Subpage 0 shows 5 rows — `Sync` (`MS` / `SYNC <bpm>` / `EXT <bpm>`), `Time` (ms or division + clamped `*` indicator), `Feedback`, `Flutter`, and `Chorus` (`OFF` / `I` / `II` / `I+II`), plus a `BYPASS` badge when long-press bypassed.
+- **Delay sync:** Add `delay_sync_mode` (`MS` / `SYNC`) and `delay_sync_div` (`1/2..1/32`); compute target frames from `clock_engine`, clamped to `STEREO_FX_MAX_DELAY_FRAMES` (`33,075` = `750 ms`), slewed smoothly per block to prevent clicks.
+- **Juno-style stereo chorus (dual-tap BBD, Master Dry Insert):**
+  - Signal path: `Voices -> Juno Chorus -> (+ Delay Return) -> Soft Clip`. Works at 0 Delay Send and keeps delay echoes clean.
+  - Allocate short interleaved delay line in `.pool` (`2 × 512` frames = **`2,048 B`**).
+  - Pure-integer anti-phase triangle LFOs (~0.51 Hz / ~0.86 Hz) with warm BBD 1-pole LPF, 4 modes (`OFF` / `I` / `II` / `I+II`).
 - *(Deferred out of V2.0 FX scope: tape drive and reverb.)*
 
 ### 3.4 Verification Gate

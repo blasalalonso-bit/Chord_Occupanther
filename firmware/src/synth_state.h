@@ -76,8 +76,10 @@ static arpeggiator_t arpeggiator;
 static sequencer_t sequencer;
 static voice_mixer_t voice_mixer;
 static stereo_fx_t stereo_fx;
+static clock_engine_t clock_engine;
 static voice_lfo_system_t voice_lfos;
 static int16_t delay_line_buffer[STEREO_FX_MAX_DELAY_FRAMES * 2] __attribute__((section(".pool")));
+static int16_t chorus_line_buffer[JUNO_CHORUS_BUF_FRAMES * 2] __attribute__((section(".pool")));
 static arp_event_t held_arp_event;
 static uint32_t held_arp_event_valid;
 static uint32_t current_trigger = 255u, mapper_input_note = CHORD_TRIGGER_FIRST;
@@ -86,6 +88,9 @@ static uint32_t ui_mapper_page = 1u, ui_edit_page, ui_fx_page, ui_env_page, ui_o
 /* UI State Variables for FX, EDIT, SEL, and ENV menus */
 static uint8_t ui_fx_subpage = 0;
 static uint8_t fx_delay_sel = 0;
+static uint8_t fx_delay_sync = 0;
+static uint8_t fx_delay_div = CLOCK_DIV_1_8;
+static uint8_t fx_chorus_mode = JUNO_CHORUS_OFF;
 static uint8_t fx_feedback_pct = 0;
 static uint8_t fx_flutter_amt = 0;
 static uint8_t fx_send_row = 0;
@@ -128,7 +133,8 @@ static struct {
     int8_t bend_cents[4];
     int8_t aft_depths[20];
     uint8_t glide_vel_thresh; /* global velocity threshold 1..127 for GLIDE_MODE_VEL_LOW */
-} set = {0, 0, 5, 100, 0, 100, 0, {2, 2, 2, 2}, {100, 100, 100, 100}, {0}, GLIDE_DEFAULT_VEL_THRESH};
+    uint16_t tempo_bpm;       /* global internal tempo 30..300 BPM */
+} set = {0, 0, 5, 100, 0, 100, 0, {2, 2, 2, 2}, {100, 100, 100, 100}, {0}, GLIDE_DEFAULT_VEL_THRESH, CLOCK_BPM_DEFAULT};
 
 /* Aftertouch amount curve: fine steps near zero, coarser towards ±100%.
  * Index 14 is 0 (off); positives 1,2,3,4,5,10,15,20,25,30,40,50,75,100.
@@ -185,6 +191,8 @@ static uint16_t lfo2_pv_rate[4] = {40, 40, 40, 40};
 static uint8_t lfo2_pv_delay[4] = {0, 0, 0, 0};
 static uint8_t lfo1_pv_trig[4] = {0, 0, 0, 0};
 static uint8_t lfo2_pv_trig[4] = {0, 0, 0, 0};
+static uint8_t lfo1_pv_div[4] = {CLOCK_DIV_1_4, CLOCK_DIV_1_4, CLOCK_DIV_1_4, CLOCK_DIV_1_4};
+static uint8_t lfo2_pv_div[4] = {CLOCK_DIV_1_8, CLOCK_DIV_1_8, CLOCK_DIV_1_8, CLOCK_DIV_1_8};
 static uint8_t lfo1_dst[4] = {0, 0, 0, 0};
 static uint8_t lfo1_lvl[4] = {0, 0, 0, 0};
 static uint8_t lfo1_pan[4] = {0, 0, 0, 0};
@@ -223,7 +231,7 @@ static bool  patch_is_modified(void);
 /* Global Macro UI state */
 static uint8_t ui_glo_subpage = 0;   /* 0: BEND, 1: AFTCH, 2: Macro 1, 3: Macro 2, 4: MIDI */
 static uint8_t glo_macro_sel = 0;    /* 0: Source CC, 1: Group 0 (links 0..3), 2: Group 1 (links 4..7), 3: Group 2 (links 8..11) */
-static uint8_t glo_midi_sel = 0;     /* 0: Midi Ch, 1: Glide Thr */
+static uint8_t glo_midi_sel = 0;     /* 0: Midi Ch, 1: Glide Thr, 2: Tempo */
 static macro_system_t macro_sys;
 
 /* Transient toast banner for shortcut binding */

@@ -69,6 +69,8 @@ static inline int16_t voice_lfo_eval_wave(voice_lfo_t *lfo, uint32_t phase_inc_b
 void voice_lfo_system_init(voice_lfo_system_t *sys)
 {
     uint8_t v, l;
+    sys->clock_quarter_inc = clock_quarter_us_to_lfo_inc(500000u);
+    sys->last_start_epoch = 0u;
     for (v = 0; v < VOICE_LFO_VOICE_COUNT; v++) {
         voice_lfo_voice_t *voice = &sys->voices[v];
 
@@ -86,6 +88,7 @@ void voice_lfo_system_init(voice_lfo_system_t *sys)
             lfo->rate_q15 = 8192; /* ~1-2 Hz default */
             lfo->phase_accumulator = 0;
             lfo->trig_mode = 0;
+            lfo->sync_div = (l == 0u) ? (uint8_t)CLOCK_DIV_1_4 : (uint8_t)CLOCK_DIV_1_8;
             lfo->delay_samples = 0;
             lfo->delay_sample_counter = 0;
             lfo->delay_gain_q15 = 32767; /* Free-running by default */
@@ -115,12 +118,40 @@ void voice_lfo_note_on(voice_lfo_system_t *sys, uint8_t voice_idx)
         voice_lfo_t *lfo = &voice->lfo[l];
         lfo->delay_sample_counter = 0;
         lfo->delay_gain_q15 = 0;
-        if (lfo->trig_mode) {
+        if (lfo->trig_mode & 1u) {
             lfo->phase_accumulator = 0;
             lfo->rng_state = voice_lfo_next_prng(lfo->rng_state);
             int32_t raw = (int32_t)(lfo->rng_state >> 16);
             lfo->noise_val = (int16_t)(raw - 32768);
         }
+    }
+}
+
+void voice_lfo_set_clock(voice_lfo_system_t *sys, uint32_t quarter_inc_per_sample, uint32_t start_epoch)
+{
+    if (!sys)
+        return;
+    sys->clock_quarter_inc = quarter_inc_per_sample;
+    if (start_epoch != sys->last_start_epoch) {
+        uint8_t v, l;
+        sys->last_start_epoch = start_epoch;
+        for (v = 0; v < VOICE_LFO_VOICE_COUNT; v++) {
+            for (l = 0; l < VOICE_LFO_COUNT_PER_VOICE; l++) {
+                voice_lfo_t *lfo = &sys->voices[v].lfo[l];
+                if (lfo->trig_mode & 2u) {
+                    lfo->phase_accumulator = 0;
+                }
+            }
+        }
+    }
+}
+
+void voice_lfo_set_sync_div(voice_lfo_system_t *sys, uint8_t voice_idx, uint8_t lfo_idx, uint8_t div_idx)
+{
+    if (voice_idx < VOICE_LFO_VOICE_COUNT && lfo_idx < VOICE_LFO_COUNT_PER_VOICE) {
+        if (div_idx >= CLOCK_DIV_COUNT)
+            div_idx = CLOCK_DIV_COUNT - 1u;
+        sys->voices[voice_idx].lfo[lfo_idx].sync_div = div_idx;
     }
 }
 
@@ -143,6 +174,8 @@ void voice_lfo_set_wave(voice_lfo_system_t *sys, uint8_t voice_idx, uint8_t lfo_
 void voice_lfo_set_retrigger(voice_lfo_system_t *sys, uint8_t voice_idx, uint8_t lfo_idx, uint8_t retrigger)
 {
     if (voice_idx < VOICE_LFO_VOICE_COUNT && lfo_idx < VOICE_LFO_COUNT_PER_VOICE) {
+        if (retrigger >= LFO_MODE_COUNT)
+            retrigger = LFO_MODE_COUNT - 1u;
         sys->voices[voice_idx].lfo[lfo_idx].trig_mode = retrigger;
     }
 }
@@ -151,6 +184,8 @@ void voice_lfo_set_global_retrigger(voice_lfo_system_t *sys, uint8_t lfo_idx, ui
 {
     if (lfo_idx >= VOICE_LFO_COUNT_PER_VOICE)
         return;
+    if (retrigger >= LFO_MODE_COUNT)
+        retrigger = LFO_MODE_COUNT - 1u;
     for (uint8_t v = 0; v < VOICE_LFO_VOICE_COUNT; v++) {
         sys->voices[v].lfo[lfo_idx].trig_mode = retrigger;
     }
@@ -236,7 +271,9 @@ void voice_lfo_process_block(voice_lfo_system_t *sys, uint32_t block_size)
             lfo1->delay_gain_q15 = (uint16_t)gain;
         }
 
-        uint32_t inc1 = voice_lfo_calc_block_inc(lfo1->rate_q15, block_size);
+        uint32_t inc1 = (lfo1->trig_mode & 2u)
+            ? (clock_div_inc_per_sample(sys->clock_quarter_inc, lfo1->sync_div) * block_size)
+            : voice_lfo_calc_block_inc(lfo1->rate_q15, block_size);
         int16_t out1_raw = voice_lfo_eval_wave(lfo1, inc1);
         int16_t out1 = (int16_t)(((int32_t)out1_raw * lfo1->delay_gain_q15) >> 15);
         lfo1->out_q15 = out1;
@@ -274,7 +311,9 @@ void voice_lfo_process_block(voice_lfo_system_t *sys, uint32_t block_size)
             lfo2->delay_gain_q15 = (uint16_t)gain;
         }
 
-        uint32_t inc2 = voice_lfo_calc_block_inc(lfo2->rate_q15, block_size);
+        uint32_t inc2 = (lfo2->trig_mode & 2u)
+            ? (clock_div_inc_per_sample(sys->clock_quarter_inc, lfo2->sync_div) * block_size)
+            : voice_lfo_calc_block_inc(lfo2->rate_q15, block_size);
         int16_t out2_raw = voice_lfo_eval_wave(lfo2, inc2);
         int16_t out2 = (int16_t)(((int32_t)out2_raw * lfo2->delay_gain_q15) >> 15);
         lfo2->out_q15 = out2;

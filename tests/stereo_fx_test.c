@@ -184,5 +184,72 @@ int main(void)
     stereo_fx_process_block(&fx, 32);
     assert(fx.delay_frames == expected_base);
 
+    /* Tempo-synced delay slew & clamping tests */
+    stereo_fx_set_sync_mode(&fx, 1u);
+    stereo_fx_set_sync_div(&fx, CLOCK_DIV_1_8);
+    stereo_fx_set_sync_target_frames(&fx, 20000u, 0u);
+    assert(fx.delay_sync_mode == 1u && fx.target_delay_frames == 20000u && fx.delay_clamped == 0u);
+    uint32_t prev_base = fx.base_delay_frames;
+    stereo_fx_process_block(&fx, 32);
+    /* Must slew smoothly, not jump immediately */
+    assert(fx.base_delay_frames > prev_base && fx.base_delay_frames < 20000u);
+    for (i = 0; i < 600; i++)
+        stereo_fx_process_block(&fx, 32);
+    assert(fx.base_delay_frames == 20000u);
+    assert(fx.delay_frames == 20000u);
+
+    /* Clamping out-of-range sync targets */
+    stereo_fx_set_sync_target_frames(&fx, STEREO_FX_MAX_DELAY_FRAMES + 5000u, 1u);
+    assert(fx.target_delay_frames == STEREO_FX_MAX_DELAY_FRAMES);
+    assert(fx.delay_clamped == 1u);
+    stereo_fx_set_sync_mode(&fx, 0u);
+    assert(fx.delay_sync_mode == 0u && fx.delay_clamped == 0u);
+
+    /* Juno BBD Stereo Chorus tests */
+    {
+        static int16_t chorus_buf[JUNO_CHORUS_BUF_FRAMES * 2u];
+        juno_chorus_t ch;
+        int32_t out_l = 0, out_r = 0;
+        juno_chorus_init(&ch, chorus_buf);
+        assert(ch.mode == JUNO_CHORUS_OFF);
+
+        /* OFF mode is bit-exact bypass */
+        juno_chorus_process_sample(&ch, 12345, -6789, &out_l, &out_r);
+        assert(out_l == 12345 && out_r == -6789);
+
+        /* Mode I, II, I+II produce bounded stereo-widened output */
+        for (uint8_t m = 1u; m < JUNO_CHORUS_COUNT; m++) {
+            int32_t max_diff = 0;
+            juno_chorus_set_mode(&ch, m);
+            assert(ch.mode == m);
+            for (uint32_t blk = 0; blk < 120u; blk++) {
+                juno_chorus_process_block(&ch, 32u);
+                for (uint32_t s = 0; s < 32u; s++) {
+                    int32_t sig = ((int32_t)((blk * 32u + s) * 900u) & 0x7FFFu) - 16384;
+                    juno_chorus_process_sample(&ch, sig, sig, &out_l, &out_r);
+                    assert(out_l >= -32768 && out_l <= 32767);
+                    assert(out_r >= -32768 && out_r <= 32767);
+                    int32_t d = out_l - out_r;
+                    if (d < 0) d = -d;
+                    if (d > max_diff) max_diff = d;
+                }
+            }
+            /* Anti-phase stereo modulation must create L/R difference */
+            assert(max_diff > 100);
+        }
+
+        /* Switching back to OFF restores bypass */
+        juno_chorus_set_mode(&ch, JUNO_CHORUS_OFF);
+        juno_chorus_process_sample(&ch, 4321, -8765, &out_l, &out_r);
+        assert(out_l == 4321 && out_r == -8765);
+
+        /* Safe NULL buffer handling */
+        juno_chorus_init(&ch, (int16_t *)0);
+        juno_chorus_set_mode(&ch, JUNO_CHORUS_I);
+        juno_chorus_process_block(&ch, 32u);
+        juno_chorus_process_sample(&ch, 100, -100, &out_l, &out_r);
+        assert(out_l == 100 && out_r == -100);
+    }
+
     return 0;
 }

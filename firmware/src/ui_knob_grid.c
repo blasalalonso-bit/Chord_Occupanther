@@ -9,7 +9,8 @@ static const char *const UI_HPF_NAMES[4] = { "Flat", "Bass", "100H", "250H" };
 static const char *const UI_SUS_NAMES[2] = { "off", "on" };
 static const char *const UI_GLIDE_MODE_NAMES[3] = { "OFF", "ALL", "VEL" };
 static const char *const UI_LFO_DEST_NAMES[2] = { "VCA", "FX" };
-static const char *const UI_LFO_TRIG_NAMES[2] = { "FREE", "RETRIG" };
+static const char *const UI_LFO_TRIG_NAMES[4] = { "FREE", "RTRG", "SYNC", "S+RT" };
+static const char *const UI_CHORUS_NAMES[4] = { "OFF", "I", "II", "I+II" };
 static const char *const UI_LFO_SHAPE_NAMES[5] = { "Sine", "Tri", "Saw", "Square", "Noise" };
 
 /* ---- Row Strip Renderer for 'All' Type Pages ----
@@ -77,15 +78,29 @@ static void ui_draw_all_row(int32_t screen_cy, const char *label, int is_active,
     cv_blit(0, screen_y);
 }
 
-/* ---- Global Page: DELAY (FX Page 1) ---- */
-static void ui_draw_fx_delay_page(uint16_t delay_ms, uint8_t feedback_pct, uint8_t flutter_amt,
+/* ---- Global Page: DELAY / CHORUS (FX Page 1) ---- */
+static void ui_draw_fx_delay_page(uint8_t sync_mode, uint8_t sync_div,
+                                  uint16_t delay_ms, uint8_t delay_clamped,
+                                  uint8_t ext_locked, uint16_t bpm,
+                                  uint8_t feedback_pct, uint8_t flutter_amt,
+                                  uint8_t chorus_mode, uint8_t bypassed,
                                   uint8_t active_param, uint32_t blink_on,
                                   uint32_t *p_drawn_hash)
 {
-    /* Compute dirty hash */
-    uint32_t hash = (uint32_t)delay_ms | ((uint32_t)feedback_pct << 10) |
-                    ((uint32_t)flutter_amt << 17) |
-                    ((uint32_t)active_param << 25) | ((uint32_t)blink_on << 28);
+    /* Compute dirty hash (avoid literals in 0x10000..0x13FFF core SFR window) */
+    uint32_t hash = 0x5A000000u;
+    hash = hash * 31u + (uint32_t)sync_mode;
+    hash = hash * 31u + (uint32_t)sync_div;
+    hash = hash * 31u + (uint32_t)delay_ms;
+    hash = hash * 31u + (uint32_t)delay_clamped;
+    hash = hash * 31u + (uint32_t)ext_locked;
+    hash = hash * 31u + (uint32_t)bpm;
+    hash = hash * 31u + (uint32_t)feedback_pct;
+    hash = hash * 31u + (uint32_t)flutter_amt;
+    hash = hash * 31u + (uint32_t)chorus_mode;
+    hash = hash * 31u + (uint32_t)bypassed;
+    hash = hash * 31u + (uint32_t)active_param;
+    hash = hash * 31u + (uint32_t)blink_on;
 
     if (p_drawn_hash && *p_drawn_hash == hash)
         return; /* Nothing changed */
@@ -93,57 +108,107 @@ static void ui_draw_fx_delay_page(uint16_t delay_ms, uint8_t feedback_pct, uint8
     int full_redraw = (p_drawn_hash == NULL || *p_drawn_hash == ~0u);
     if (full_redraw) {
         lcd_fill(0, 0, 240, 240, UI_COLOR_BG);
-        draw_text_box(10, 12, 220, &FONT_L, "DELAY", UI_COLOR_CYAN, 0);
+        draw_text_box(10, 12, 140, &FONT_L, "FX", UI_COLOR_CYAN, 0);
     }
 
-    char buf[16];
+    /* Bypass badge top-right */
+    cv_begin(80, 20, UI_COLOR_BG);
+    if (bypassed) {
+        cv_text(0, 2, &FONT_S, "BYPASS", UI_COLOR_RED);
+    }
+    cv_blit(150, 16);
 
-    /* Parameter 1: Time: 000ms at Y = 64 */
-    buf[0] = (char)('0' + (delay_ms / 100u) % 10u);
-    buf[1] = (char)('0' + (delay_ms / 10u) % 10u);
-    buf[2] = (char)('0' + delay_ms % 10u);
-    buf[3] = 'm';
-    buf[4] = 's';
-    buf[5] = '\0';
+    char buf[20];
+    int pos;
 
-    uint16_t col0 = UI_COLOR_CYAN;
-    if (active_param == 0 && !blink_on)
-        col0 = UI_COLOR_BG;
+    /* Row 0: Sync at Y = 50 */
+    {
+        uint16_t col0 = (active_param == 0 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
+        if (!sync_mode) {
+            buf[0] = 'M'; buf[1] = 'S'; buf[2] = '\0';
+        } else {
+            if (ext_locked) {
+                buf[0] = 'E'; buf[1] = 'X'; buf[2] = 'T'; buf[3] = ' '; pos = 4;
+            } else {
+                buf[0] = 'S'; buf[1] = 'Y'; buf[2] = 'N'; buf[3] = 'C'; buf[4] = ' '; pos = 5;
+            }
+            if (bpm >= 100u) buf[pos++] = (char)('0' + (bpm / 100u) % 10u);
+            if (bpm >= 10u) buf[pos++] = (char)('0' + (bpm / 10u) % 10u);
+            buf[pos++] = (char)('0' + bpm % 10u);
+            buf[pos] = '\0';
+        }
+        cv_begin(220, 20, UI_COLOR_BG);
+        cv_text(0, 2, &FONT_S, "Sync:", UI_COLOR_STATIC);
+        cv_text(100, 2, &FONT_S, buf, col0);
+        cv_blit(10, 50);
+    }
 
-    cv_begin(220, 20, UI_COLOR_BG);
-    cv_text(0, 2, &FONT_S, "Time:", UI_COLOR_STATIC);
-    cv_text(68, 2, &FONT_S, buf, col0);
-    cv_blit(10, 64);
+    /* Row 1: Time at Y = 83 */
+    {
+        uint16_t col1 = (active_param == 1 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
+        if (!sync_mode) {
+            buf[0] = (char)('0' + (delay_ms / 100u) % 10u);
+            buf[1] = (char)('0' + (delay_ms / 10u) % 10u);
+            buf[2] = (char)('0' + delay_ms % 10u);
+            buf[3] = 'm'; buf[4] = 's'; buf[5] = '\0';
+        } else {
+            const char *dname = CLOCK_DIV_TABLE[sync_div & 0x0Fu].name;
+            pos = 0;
+            while (dname[pos] && pos < 6) {
+                buf[pos] = dname[pos];
+                pos++;
+            }
+            buf[pos++] = ' '; buf[pos++] = '(';
+            buf[pos++] = (char)('0' + (delay_ms / 100u) % 10u);
+            buf[pos++] = (char)('0' + (delay_ms / 10u) % 10u);
+            buf[pos++] = (char)('0' + delay_ms % 10u);
+            if (delay_clamped) {
+                buf[pos++] = '*';
+            } else {
+                buf[pos++] = 'm'; buf[pos++] = 's';
+            }
+            buf[pos++] = ')'; buf[pos] = '\0';
+        }
+        cv_begin(220, 20, UI_COLOR_BG);
+        cv_text(0, 2, &FONT_S, "Time:", UI_COLOR_STATIC);
+        cv_text(100, 2, &FONT_S, buf, col1);
+        cv_blit(10, 83);
+    }
 
-    /* Parameter 2: Feedback: 00% at Y = 124 */
-    buf[0] = (char)('0' + (feedback_pct / 10u) % 10u);
-    buf[1] = (char)('0' + feedback_pct % 10u);
-    buf[2] = '%';
-    buf[3] = '\0';
+    /* Row 2: Feedback at Y = 116 */
+    {
+        uint16_t col2 = (active_param == 2 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
+        buf[0] = (char)('0' + (feedback_pct / 10u) % 10u);
+        buf[1] = (char)('0' + feedback_pct % 10u);
+        buf[2] = '%'; buf[3] = '\0';
+        cv_begin(220, 20, UI_COLOR_BG);
+        cv_text(0, 2, &FONT_S, "Feedback:", UI_COLOR_STATIC);
+        cv_text(100, 2, &FONT_S, buf, col2);
+        cv_blit(10, 116);
+    }
 
-    uint16_t col1 = UI_COLOR_CYAN;
-    if (active_param == 1 && !blink_on)
-        col1 = UI_COLOR_BG;
+    /* Row 3: Flutter at Y = 149 */
+    {
+        uint16_t col3 = (active_param == 3 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
+        buf[0] = (char)('0' + (flutter_amt / 100u) % 10u);
+        buf[1] = (char)('0' + (flutter_amt / 10u) % 10u);
+        buf[2] = (char)('0' + flutter_amt % 10u);
+        buf[3] = '\0';
+        cv_begin(220, 20, UI_COLOR_BG);
+        cv_text(0, 2, &FONT_S, "Flutter:", UI_COLOR_STATIC);
+        cv_text(100, 2, &FONT_S, buf, col3);
+        cv_blit(10, 149);
+    }
 
-    cv_begin(220, 20, UI_COLOR_BG);
-    cv_text(0, 2, &FONT_S, "Feedback:", UI_COLOR_STATIC);
-    cv_text(100, 2, &FONT_S, buf, col1);
-    cv_blit(10, 124);
-
-    /* Parameter 3: Flutter: 000 at Y = 184 */
-    buf[0] = (char)('0' + (flutter_amt / 100u) % 10u);
-    buf[1] = (char)('0' + (flutter_amt / 10u) % 10u);
-    buf[2] = (char)('0' + flutter_amt % 10u);
-    buf[3] = '\0';
-
-    uint16_t col2 = UI_COLOR_CYAN;
-    if (active_param == 2 && !blink_on)
-        col2 = UI_COLOR_BG;
-
-    cv_begin(220, 20, UI_COLOR_BG);
-    cv_text(0, 2, &FONT_S, "Flutter:", UI_COLOR_STATIC);
-    cv_text(100, 2, &FONT_S, buf, col2);
-    cv_blit(10, 184);
+    /* Row 4: Chorus at Y = 182 */
+    {
+        uint16_t col4 = (active_param == 4 && !blink_on) ? UI_COLOR_BG : UI_COLOR_CYAN;
+        const char *cname = UI_CHORUS_NAMES[chorus_mode & 3u];
+        cv_begin(220, 20, UI_COLOR_BG);
+        cv_text(0, 2, &FONT_S, "Chorus:", UI_COLOR_STATIC);
+        cv_text(100, 2, &FONT_S, cname, col4);
+        cv_blit(10, 182);
+    }
 
     if (p_drawn_hash)
         *p_drawn_hash = hash;
@@ -474,6 +539,7 @@ static const char *const UI_LFO_WAVE_SHORT_NAMES[5] = { "Sin", "Tri", "Saw", "Sq
 
 /* ---- PV Page: LFO 1 PV (BTN_LFO Subpage 1) ---- */
 void ui_draw_lfo1_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], const uint8_t delay_idx[4],
+                          const uint8_t trig[4], const uint8_t div[4],
                           uint8_t active_row, uint32_t blink_on, uint32_t *p_drawn_hash)
 {
     uint32_t hash = (uint32_t)active_row | (blink_on << 2);
@@ -482,6 +548,8 @@ void ui_draw_lfo1_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], co
         hash = hash * 31u + wave[i];
         hash = hash * 31u + rate_hz10[i];
         hash = hash * 31u + delay_idx[i];
+        hash = hash * 31u + trig[i];
+        hash = hash * 31u + div[i];
     }
     if (p_drawn_hash && *p_drawn_hash == hash) return;
 
@@ -501,9 +569,15 @@ void ui_draw_lfo1_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], co
         s_wave[i] = wave[i] < 5 ? wave[i] : 0;
         wave_strs[i] = UI_LFO_WAVE_SHORT_NAMES[s_wave[i]];
 
-        s_rate[i] = rate_hz10[i];
-        ui_fmt_hz(rate_bufs[i], rate_hz10[i]);
-        rate_strs[i] = rate_bufs[i];
+        if (trig[i] & 2u) {
+            uint8_t d = div[i] & 0x0Fu;
+            s_rate[i] = (int16_t)(((uint32_t)d * 250u) / (CLOCK_DIV_COUNT - 1u));
+            rate_strs[i] = CLOCK_DIV_TABLE[d].name;
+        } else {
+            s_rate[i] = rate_hz10[i];
+            ui_fmt_hz(rate_bufs[i], rate_hz10[i]);
+            rate_strs[i] = rate_bufs[i];
+        }
 
         s_delay[i] = delay_idx[i];
         uint16_t delay_ms = ATTACK_STEP_TABLE[delay_idx[i]];
@@ -531,6 +605,7 @@ void ui_draw_lfo1_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], co
 
 /* ---- PV Page: LFO 2 PV (BTN_LFO Subpage 3) ---- */
 void ui_draw_lfo2_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], const uint8_t delay_idx[4],
+                          const uint8_t trig[4], const uint8_t div[4],
                           uint8_t active_row, uint32_t blink_on, uint32_t *p_drawn_hash)
 {
     uint32_t hash = (uint32_t)active_row | (blink_on << 2);
@@ -539,6 +614,8 @@ void ui_draw_lfo2_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], co
         hash = hash * 31u + wave[i];
         hash = hash * 31u + rate_hz10[i];
         hash = hash * 31u + delay_idx[i];
+        hash = hash * 31u + trig[i];
+        hash = hash * 31u + div[i];
     }
     if (p_drawn_hash && *p_drawn_hash == hash) return;
 
@@ -558,9 +635,15 @@ void ui_draw_lfo2_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], co
         s_wave[i] = wave[i] < 5 ? wave[i] : 0;
         wave_strs[i] = UI_LFO_WAVE_SHORT_NAMES[s_wave[i]];
 
-        s_rate[i] = rate_hz10[i];
-        ui_fmt_hz(rate_bufs[i], rate_hz10[i]);
-        rate_strs[i] = rate_bufs[i];
+        if (trig[i] & 2u) {
+            uint8_t d = div[i] & 0x0Fu;
+            s_rate[i] = (int16_t)(((uint32_t)d * 250u) / (CLOCK_DIV_COUNT - 1u));
+            rate_strs[i] = CLOCK_DIV_TABLE[d].name;
+        } else {
+            s_rate[i] = rate_hz10[i];
+            ui_fmt_hz(rate_bufs[i], rate_hz10[i]);
+            rate_strs[i] = rate_bufs[i];
+        }
 
         s_delay[i] = delay_idx[i];
         uint16_t delay_ms = ATTACK_STEP_TABLE[delay_idx[i]];
@@ -586,7 +669,7 @@ void ui_draw_lfo2_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], co
     if (p_drawn_hash) *p_drawn_hash = hash;
 }
 
-/* ---- Trigger Page (BTN_LFO Subpage 4) ---- */
+/* ---- Mode/Trigger Page (BTN_LFO Subpage 4) ---- */
 void ui_draw_lfo_trigger_page(const uint8_t l1_trig[4], const uint8_t l2_trig[4],
                               uint8_t active_row, uint32_t blink_on, uint32_t *p_drawn_hash)
 {
@@ -600,7 +683,7 @@ void ui_draw_lfo_trigger_page(const uint8_t l1_trig[4], const uint8_t l2_trig[4]
 
     if (p_drawn_hash == NULL || *p_drawn_hash == ~0u) {
         lcd_fill(0, 0, 240, 240, UI_COLOR_BG);
-        draw_text_box(10, 12, 220, &FONT_L, "LFO TRIG", UI_COLOR_CYAN, 0);
+        draw_text_box(10, 12, 220, &FONT_L, "LFO MODE", UI_COLOR_CYAN, 0);
     }
 
     int16_t s_l1t[4], s_l2t[4];
@@ -608,14 +691,14 @@ void ui_draw_lfo_trigger_page(const uint8_t l1_trig[4], const uint8_t l2_trig[4]
     const char *l2t_strs[4];
 
     for (i = 0; i < 4; i++) {
-        s_l1t[i] = l1_trig[i] ? 1 : 0;
+        s_l1t[i] = l1_trig[i] < 4u ? l1_trig[i] : 0;
         l1t_strs[i] = UI_LFO_TRIG_NAMES[s_l1t[i]];
-        s_l2t[i] = l2_trig[i] ? 1 : 0;
+        s_l2t[i] = l2_trig[i] < 4u ? l2_trig[i] : 0;
         l2t_strs[i] = UI_LFO_TRIG_NAMES[s_l2t[i]];
     }
 
-    ui_draw_all_row(76, "L1T", active_row == 0, blink_on, s_l1t, 1, l1t_strs);
-    ui_draw_all_row(136, "L2T", active_row == 1, blink_on, s_l2t, 1, l2t_strs);
+    ui_draw_all_row(76, "L1M", active_row == 0, blink_on, s_l1t, 3, l1t_strs);
+    ui_draw_all_row(136, "L2M", active_row == 1, blink_on, s_l2t, 3, l2t_strs);
 
     if (p_drawn_hash) *p_drawn_hash = hash;
 }

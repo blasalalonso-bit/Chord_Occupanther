@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include "audio_pipeline.h"
+#include "clock_engine.h"
 
 #ifndef STEREO_FX_BYPASS
 #define STEREO_FX_BYPASS 0
@@ -32,6 +33,34 @@ void *memset(void *d, int c, unsigned n);
 #define STEREO_FX_MAX_CONCURRENT_SENDS (STEREO_FX_SEND_VOICES * 2u)
 #define STEREO_FX_SEND_HEADROOM_Q15 4096
 #define STEREO_FX_FEEDBACK_MAX_Q15 31129u
+
+#define JUNO_CHORUS_BUF_FRAMES 512u
+#define JUNO_CHORUS_BUF_MASK   (JUNO_CHORUS_BUF_FRAMES - 1u)
+#define JUNO_CHORUS_CENTER_Q8  (148 * 256)
+#define JUNO_CHORUS_MIN_Q8     (24 * 256)
+#define JUNO_CHORUS_MAX_Q8     (480 * 256)
+
+typedef enum {
+    JUNO_CHORUS_OFF = 0,
+    JUNO_CHORUS_I = 1,
+    JUNO_CHORUS_II = 2,
+    JUNO_CHORUS_I_II = 3,
+    JUNO_CHORUS_COUNT = 4
+} juno_chorus_mode_t;
+
+typedef struct {
+    int16_t *buffer;          /* interleaved L/R, JUNO_CHORUS_BUF_FRAMES * 2 */
+    volatile uint8_t mode;    /* juno_chorus_mode_t */
+    uint16_t write_ptr;
+    uint32_t phase1;
+    uint32_t phase2;
+    int32_t cur_delay_l_q8;
+    int32_t cur_delay_r_q8;
+    int32_t step_l_q8;
+    int32_t step_r_q8;
+    int32_t lpf_l;
+    int32_t lpf_r;
+} juno_chorus_t;
 
 typedef enum {
     STEREO_FX_STEREO = 0,
@@ -67,9 +96,157 @@ typedef struct {
     volatile int16_t damping_q15;
     volatile uint8_t damping_amount;
     volatile uint8_t routing;
+    volatile uint8_t delay_sync_mode;   /* 0 = MS, 1 = SYNC */
+    volatile uint8_t delay_sync_div;    /* clock_div_t index (4..15) */
+    volatile uint16_t target_delay_frames;
+    volatile uint8_t delay_clamped;
+    juno_chorus_t chorus;
     int16_t *delay_line;
     fx_delay_line_t channel[2];
 } stereo_fx_t;
+
+/* Pure-integer triangle LFO in Q15 [-32767..32767], no LUT required. */
+static inline int16_t juno_chorus_tri_q15(uint32_t phase)
+{
+    uint32_t quad = phase >> 30;
+    int32_t ramp = (int32_t)((phase >> 15) & 0x7FFFu);
+    if (quad == 0u) return (int16_t)ramp;
+    if (quad == 1u) return (int16_t)(32767 - ramp);
+    if (quad == 2u) return (int16_t)(-ramp);
+    return (int16_t)(ramp - 32767);
+}
+
+static inline void juno_chorus_init(juno_chorus_t *ch, int16_t *buffer)
+{
+    if (!ch)
+        return;
+    ch->buffer = buffer;
+    ch->mode = (uint8_t)JUNO_CHORUS_OFF;
+    ch->write_ptr = 0u;
+    ch->phase1 = 0u;
+    ch->phase2 = 0x40000000u;
+    ch->cur_delay_l_q8 = JUNO_CHORUS_CENTER_Q8;
+    ch->cur_delay_r_q8 = JUNO_CHORUS_CENTER_Q8;
+    ch->step_l_q8 = 0;
+    ch->step_r_q8 = 0;
+    ch->lpf_l = 0;
+    ch->lpf_r = 0;
+    if (buffer) {
+        memset(buffer, 0, sizeof(int16_t) * JUNO_CHORUS_BUF_FRAMES * 2u);
+    }
+}
+
+static inline void juno_chorus_set_mode(juno_chorus_t *ch, uint8_t mode)
+{
+    if (!ch)
+        return;
+    if (mode >= JUNO_CHORUS_COUNT)
+        mode = (uint8_t)JUNO_CHORUS_OFF;
+    if (ch->mode == JUNO_CHORUS_OFF && mode != JUNO_CHORUS_OFF && ch->buffer) {
+        memset(ch->buffer, 0, sizeof(int16_t) * JUNO_CHORUS_BUF_FRAMES * 2u);
+        ch->write_ptr = 0u;
+        ch->cur_delay_l_q8 = JUNO_CHORUS_CENTER_Q8;
+        ch->cur_delay_r_q8 = JUNO_CHORUS_CENTER_Q8;
+        ch->step_l_q8 = 0;
+        ch->step_r_q8 = 0;
+        ch->lpf_l = 0;
+        ch->lpf_r = 0;
+    }
+    ch->mode = mode;
+}
+
+static inline void juno_chorus_process_block(juno_chorus_t *ch, uint16_t block_size)
+{
+    int32_t mod_q15, depth_q8, offset_q8, target_l, target_r;
+    if (!ch || ch->mode == JUNO_CHORUS_OFF || !ch->buffer)
+        return;
+
+    /* ~0.51 Hz and ~0.86 Hz at 44.1 kHz */
+    ch->phase1 += (uint32_t)block_size * 49670u;
+    ch->phase2 += (uint32_t)block_size * 83757u;
+
+    if (ch->mode == JUNO_CHORUS_I) {
+        mod_q15 = juno_chorus_tri_q15(ch->phase1);
+        depth_q8 = 68 * 256;
+    } else if (ch->mode == JUNO_CHORUS_II) {
+        mod_q15 = juno_chorus_tri_q15(ch->phase2);
+        depth_q8 = 84 * 256;
+    } else {
+        mod_q15 = ((int32_t)juno_chorus_tri_q15(ch->phase1) +
+                   (int32_t)juno_chorus_tri_q15(ch->phase2)) >> 1;
+        depth_q8 = 100 * 256;
+    }
+
+    offset_q8 = (mod_q15 * depth_q8) >> 15;
+    target_l = JUNO_CHORUS_CENTER_Q8 + offset_q8;
+    target_r = JUNO_CHORUS_CENTER_Q8 - offset_q8;
+
+    if (target_l < JUNO_CHORUS_MIN_Q8) target_l = JUNO_CHORUS_MIN_Q8;
+    else if (target_l > JUNO_CHORUS_MAX_Q8) target_l = JUNO_CHORUS_MAX_Q8;
+    if (target_r < JUNO_CHORUS_MIN_Q8) target_r = JUNO_CHORUS_MIN_Q8;
+    else if (target_r > JUNO_CHORUS_MAX_Q8) target_r = JUNO_CHORUS_MAX_Q8;
+
+    if (block_size > 0u) {
+        ch->step_l_q8 = (target_l - ch->cur_delay_l_q8) / (int32_t)block_size;
+        ch->step_r_q8 = (target_r - ch->cur_delay_r_q8) / (int32_t)block_size;
+    } else {
+        ch->cur_delay_l_q8 = target_l;
+        ch->cur_delay_r_q8 = target_r;
+        ch->step_l_q8 = 0;
+        ch->step_r_q8 = 0;
+    }
+}
+
+static inline int32_t stereo_fx_clamp_q15(int32_t value);
+
+static inline void juno_chorus_process_sample(juno_chorus_t *ch,
+                                              int32_t dry_l, int32_t dry_r,
+                                              int32_t *out_l, int32_t *out_r)
+{
+    if (!ch || ch->mode == JUNO_CHORUS_OFF || !ch->buffer) {
+        *out_l = dry_l;
+        *out_r = dry_r;
+        return;
+    }
+
+    uint32_t wp = (uint32_t)ch->write_ptr & JUNO_CHORUS_BUF_MASK;
+    ch->buffer[wp * 2u] = (int16_t)stereo_fx_clamp_q15(dry_l);
+    ch->buffer[wp * 2u + 1u] = (int16_t)stereo_fx_clamp_q15(dry_r);
+
+    ch->cur_delay_l_q8 += ch->step_l_q8;
+    ch->cur_delay_r_q8 += ch->step_r_q8;
+    if (ch->cur_delay_l_q8 < JUNO_CHORUS_MIN_Q8) ch->cur_delay_l_q8 = JUNO_CHORUS_MIN_Q8;
+    else if (ch->cur_delay_l_q8 > JUNO_CHORUS_MAX_Q8) ch->cur_delay_l_q8 = JUNO_CHORUS_MAX_Q8;
+    if (ch->cur_delay_r_q8 < JUNO_CHORUS_MIN_Q8) ch->cur_delay_r_q8 = JUNO_CHORUS_MIN_Q8;
+    else if (ch->cur_delay_r_q8 > JUNO_CHORUS_MAX_Q8) ch->cur_delay_r_q8 = JUNO_CHORUS_MAX_Q8;
+
+    uint32_t dl_int = (uint32_t)(ch->cur_delay_l_q8 >> 8);
+    int32_t dl_frac = ch->cur_delay_l_q8 & 0xFF;
+    uint32_t idx_l0 = (wp - dl_int) & JUNO_CHORUS_BUF_MASK;
+    uint32_t idx_l1 = (idx_l0 - 1u) & JUNO_CHORUS_BUF_MASK;
+    int32_t s_l0 = (int32_t)ch->buffer[idx_l0 * 2u];
+    int32_t s_l1 = (int32_t)ch->buffer[idx_l1 * 2u];
+    int32_t wet_l = s_l0 + (((s_l1 - s_l0) * dl_frac) >> 8);
+
+    uint32_t dr_int = (uint32_t)(ch->cur_delay_r_q8 >> 8);
+    int32_t dr_frac = ch->cur_delay_r_q8 & 0xFF;
+    uint32_t idx_r0 = (wp - dr_int) & JUNO_CHORUS_BUF_MASK;
+    uint32_t idx_r1 = (idx_r0 - 1u) & JUNO_CHORUS_BUF_MASK;
+    int32_t s_r0 = (int32_t)ch->buffer[idx_r0 * 2u + 1u];
+    int32_t s_r1 = (int32_t)ch->buffer[idx_r1 * 2u + 1u];
+    int32_t wet_r = s_r0 + (((s_r1 - s_r0) * dr_frac) >> 8);
+
+    /* Warm BBD 1-pole LPF */
+    ch->lpf_l += ((wet_l - ch->lpf_l) * 20000) >> 15;
+    ch->lpf_r += ((wet_r - ch->lpf_r) * 20000) >> 15;
+
+    int32_t dry_g = (ch->mode == JUNO_CHORUS_I_II) ? 22938 : 24576;
+    int32_t wet_g = (ch->mode == JUNO_CHORUS_I_II) ? 22938 : 20480;
+    *out_l = stereo_fx_clamp_q15(((dry_l * dry_g) + (ch->lpf_l * wet_g)) >> 15);
+    *out_r = stereo_fx_clamp_q15(((dry_r * dry_g) + (ch->lpf_r * wet_g)) >> 15);
+
+    ch->write_ptr = (uint16_t)((wp + 1u) & JUNO_CHORUS_BUF_MASK);
+}
 
 static inline int16_t stereo_fx_feedback_gain(uint32_t amount)
 {
@@ -230,6 +407,11 @@ static inline void stereo_fx_init(stereo_fx_t *fx, int16_t *delay_line)
     fx->damping_q15 =
         (int16_t)(((uint32_t)fx->damping_amount * AUDIO_Q15_MAX + 63u) / 127u);
     fx->routing = STEREO_FX_STEREO;
+    fx->delay_sync_mode = 0u;
+    fx->delay_sync_div = (uint8_t)CLOCK_DIV_1_8;
+    fx->target_delay_frames = fx->base_delay_frames;
+    fx->delay_clamped = 0u;
+    juno_chorus_init(&fx->chorus, (int16_t *)0);
     for (i = 0; i < STEREO_FX_SEND_VOICES; i++) {
         fx->send_q15[i] = 8192; /* modest default send */
         fx->send_amount[i] = 32u;
@@ -252,9 +434,42 @@ static inline int stereo_fx_set_delay_ms(stereo_fx_t *fx, int32_t delay_ms)
         delay_ms = STEREO_FX_MAX_DELAY_MS;
     fx->delay_ms = (uint16_t)delay_ms;
     fx->base_delay_frames = (uint16_t)((AUDIO_SAMPLE_RATE * (uint32_t)delay_ms + 500u) / 1000u);
+    fx->target_delay_frames = fx->base_delay_frames;
+    fx->delay_clamped = 0u;
     if (!fx->flutter_depth_q15)
         fx->delay_frames = fx->base_delay_frames;
     return 0;
+}
+
+static inline void stereo_fx_set_sync_mode(stereo_fx_t *fx, uint8_t sync)
+{
+    if (!fx)
+        return;
+    fx->delay_sync_mode = sync ? 1u : 0u;
+    if (!fx->delay_sync_mode) {
+        fx->delay_clamped = 0u;
+        fx->target_delay_frames = fx->base_delay_frames;
+    }
+}
+
+static inline void stereo_fx_set_sync_div(stereo_fx_t *fx, uint8_t div_idx)
+{
+    if (!fx)
+        return;
+    if (div_idx < CLOCK_DELAY_DIV_MIN) div_idx = CLOCK_DELAY_DIV_MIN;
+    if (div_idx > CLOCK_DELAY_DIV_MAX) div_idx = CLOCK_DELAY_DIV_MAX;
+    fx->delay_sync_div = div_idx;
+}
+
+static inline void stereo_fx_set_sync_target_frames(stereo_fx_t *fx, uint32_t frames, uint8_t clamped)
+{
+    uint32_t min_frames = (STEREO_FX_MIN_DELAY_MS * AUDIO_SAMPLE_RATE) / 1000u;
+    if (!fx)
+        return;
+    if (frames < min_frames) frames = min_frames;
+    else if (frames > STEREO_FX_MAX_DELAY_FRAMES) frames = STEREO_FX_MAX_DELAY_FRAMES;
+    fx->target_delay_frames = (uint16_t)frames;
+    fx->delay_clamped = clamped ? 1u : 0u;
 }
 
 static inline int stereo_fx_set_flutter(stereo_fx_t *fx, int32_t amount)
@@ -278,6 +493,23 @@ static inline void stereo_fx_process_block(stereo_fx_t *fx, uint16_t block_size)
 {
     if (!fx)
         return;
+    if (fx->delay_sync_mode) {
+        int32_t diff = (int32_t)fx->target_delay_frames - (int32_t)fx->base_delay_frames;
+        if (diff != 0) {
+            int32_t step = diff >> 3;
+            if (step == 0)
+                step = (diff > 0) ? 1 : -1;
+            else if (step > 32)
+                step = 32;
+            else if (step < -32)
+                step = -32;
+            fx->base_delay_frames = (uint16_t)((int32_t)fx->base_delay_frames + step);
+        }
+        fx->delay_ms = (uint16_t)(((uint32_t)fx->base_delay_frames * 1000u + (AUDIO_SAMPLE_RATE / 2u)) / AUDIO_SAMPLE_RATE);
+    }
+    if (fx->chorus.mode != JUNO_CHORUS_OFF) {
+        juno_chorus_process_block(&fx->chorus, block_size);
+    }
     if (fx->flutter_depth_q15 == 0) {
         fx->delay_frames = fx->base_delay_frames;
         return;

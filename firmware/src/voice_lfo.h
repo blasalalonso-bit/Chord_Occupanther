@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include "audio_pipeline.h"
 #include "va_osc.h"
+#include "clock_engine.h"
 
 #define VOICE_LFO_VOICE_COUNT 4u
 #define VOICE_LFO_COUNT_PER_VOICE 2u
@@ -44,7 +45,8 @@ typedef struct {
     voice_lfo_wave_t wave;              /* SINE, TRI, SAW, SQUARE, NOISE */
     uint16_t rate_q15;                  /* 0..32767 mapping to ~0.05 Hz .. 25.0 Hz */
     uint32_t phase_accumulator;         /* 32-bit phase accumulator */
-    uint8_t trig_mode;
+    uint8_t trig_mode;                  /* bit0: note-on retrigger, bit1: tempo sync */
+    uint8_t sync_div;                   /* clock_div_t index (0..15) */
     uint32_t delay_samples;
     uint32_t delay_sample_counter;
     uint16_t delay_gain_q15;                     /* Note-on retrigger flag */
@@ -64,10 +66,13 @@ typedef struct {
     int16_t cutoff_depth_q15;           /* Juno filter cutoff depth modulation (0..32767) */
 } voice_lfo_t;
 
-/* Modulation Destinations */
+/* LFO Trigger / Sync Modes (bit0 = note-on retrigger, bit1 = tempo sync) */
 typedef enum {
     LFO_MODE_FREE = 0,
-    LFO_MODE_RETRIGGER = 1
+    LFO_MODE_RETRIGGER = 1,
+    LFO_MODE_SYNC = 2,
+    LFO_MODE_SYNC_RETRIG = 3,
+    LFO_MODE_COUNT = 4
 } lfo_trig_mode_t;
 
 typedef enum {
@@ -114,14 +119,18 @@ typedef struct {
 /* Global LFO system containing all 4 voices (8 LFOs total) */
 typedef struct {
     voice_lfo_voice_t voices[VOICE_LFO_VOICE_COUNT];
+    volatile uint32_t clock_quarter_inc;
+    uint32_t last_start_epoch;
 } voice_lfo_system_t;
 
 /* System lifecycle and configuration */
 void voice_lfo_system_init(voice_lfo_system_t *sys);
 void voice_lfo_note_on(voice_lfo_system_t *sys, uint8_t voice_idx);
+void voice_lfo_set_clock(voice_lfo_system_t *sys, uint32_t quarter_inc_per_sample, uint32_t start_epoch);
 
 /* Parameter setters */
 void voice_lfo_set_rate(voice_lfo_system_t *sys, uint8_t voice_idx, uint8_t lfo_idx, uint32_t rate_q15);
+void voice_lfo_set_sync_div(voice_lfo_system_t *sys, uint8_t voice_idx, uint8_t lfo_idx, uint8_t div_idx);
 void voice_lfo_set_wave(voice_lfo_system_t *sys, uint8_t voice_idx, uint8_t lfo_idx, voice_lfo_wave_t wave);
 void voice_lfo_set_retrigger(voice_lfo_system_t *sys, uint8_t voice_idx, uint8_t lfo_idx, uint8_t retrigger);
 void voice_lfo_set_delay(voice_lfo_system_t *sys, uint8_t voice_idx, uint8_t lfo_idx, uint32_t delay_ms);

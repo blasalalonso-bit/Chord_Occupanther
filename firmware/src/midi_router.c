@@ -11,6 +11,7 @@ static void midi_in(void)
     while ((src = midi_get(&st, &d1, &d2)) != 0) {   /* 1 USB, 2 the TRS jack */
         uint32_t ty = st & 0xF0u;
         if (st == 0xF8u) {                      /* clock: 24 a quarter note */
+            clock_engine_on_midi_clock(&clock_engine, fm1_ms);
             arp_external_clock(&arpeggiator, fm1_ms);
             seq_external_clock(&sequencer, fm1_ms);
             if (clk_n % 24u == 0u) {
@@ -27,6 +28,7 @@ static void midi_in(void)
         if (st == 0xFAu) {
             clk_run = 1;
             clk_n = 0;
+            clock_engine_on_midi_start(&clock_engine);
             arpeggiator.external_clock_count = 0;
             arpeggiator.internal_clock_count = 0;
             arpeggiator.phase_units = 0;
@@ -34,7 +36,7 @@ static void midi_in(void)
             continue;
         }
         if (st == 0xFBu) { clk_run = 1; seq_start(&sequencer); continue; }              /* CONTINUE */
-        if (st == 0xFCu) { clk_run = 0; seq_stop(&sequencer); continue; }              /* STOP */
+        if (st == 0xFCu) { clk_run = 0; clock_engine_on_midi_stop(&clock_engine); seq_stop(&sequencer); continue; }              /* STOP */
         if (set.ch && (st & 15u) != set.ch - 1u) continue;      /* not our channel */
         if (ty == 0x90u && d2) {
             /* Same-note Note-On suppression:

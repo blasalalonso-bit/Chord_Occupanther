@@ -29,6 +29,7 @@ static void app_idle(void);
 #include "note_names.h"
 #include "chord_recognizer.h"
 #include "voice_mixer.h"
+#include "clock_engine.h"
 #include "stereo_fx.h"
 #include <stddef.h> /* Define NULL */
 #include "ar_envelope.h"
@@ -84,6 +85,8 @@ static void app_main(void)
     voice_mixer_init(&voice_mixer);
     memset(delay_line_buffer, 0, sizeof(delay_line_buffer));
     stereo_fx_init(&stereo_fx, delay_line_buffer);
+    juno_chorus_init(&stereo_fx.chorus, chorus_line_buffer);
+    clock_engine_init(&clock_engine, set.tempo_bpm, fm1_ms);
     voice_lfo_system_init(&voice_lfos);
     for (k = 0; k < NV; k++) {
         va_osc_init_voice(&voice[k].osc, k);
@@ -110,6 +113,11 @@ static void app_main(void)
         set.oct = 0, set.ch = 0;
     if (set.glide_vel_thresh < 1u || set.glide_vel_thresh > 127u)
         set.glide_vel_thresh = GLIDE_DEFAULT_VEL_THRESH;
+    if (set.tempo_bpm < CLOCK_BPM_MIN || set.tempo_bpm > CLOCK_BPM_MAX)
+        set.tempo_bpm = CLOCK_BPM_DEFAULT;
+    clock_engine_set_bpm(&clock_engine, set.tempo_bpm);
+    arp_set_tempo(&arpeggiator, set.tempo_bpm);
+    seq_set_tempo(&sequencer, set.tempo_bpm);
 
     /* Apply the factory INIT PATCH from flash preset slot 0 so the running
      * engine state matches the stored preset (rather than hardcoded C defaults
@@ -272,9 +280,13 @@ static void app_main(void)
                                 dirty = 1;
                                 t_change = fm1_ms;
                             } else if (ui_glo_subpage == 4) {
-                                /* Page4 (MIDI): Reset Midi Ch to "all" and Glide Thr to default */
+                                /* Page4 (MIDI): Reset Midi Ch, Glide Thr, and Tempo to defaults */
                                 set.ch = 0;
                                 set.glide_vel_thresh = GLIDE_DEFAULT_VEL_THRESH;
+                                set.tempo_bpm = CLOCK_BPM_DEFAULT;
+                                clock_engine_set_bpm(&clock_engine, set.tempo_bpm);
+                                arp_set_tempo(&arpeggiator, set.tempo_bpm);
+                                seq_set_tempo(&sequencer, set.tempo_bpm);
                                 glo_drawn_hash = ~0u;
                                 dirty = 1;
                                 t_change = fm1_ms;
@@ -501,8 +513,13 @@ static void app_main(void)
             if (b & (1u << BTN_OCT_UP)) {
                 if (glo_midi_sel == 0) {
                     if (set.ch < 16) set.ch++; else set.ch = 0;
-                } else {
+                } else if (glo_midi_sel == 1) {
                     if (set.glide_vel_thresh < 127u) set.glide_vel_thresh++;
+                } else {
+                    if (set.tempo_bpm < CLOCK_BPM_MAX) set.tempo_bpm++;
+                    clock_engine_set_bpm(&clock_engine, set.tempo_bpm);
+                    arp_set_tempo(&arpeggiator, set.tempo_bpm);
+                    seq_set_tempo(&sequencer, set.tempo_bpm);
                 }
                 dirty = 1;
                 t_change = fm1_ms;
@@ -511,8 +528,13 @@ static void app_main(void)
             if (b & (1u << BTN_OCT_DOWN)) {
                 if (glo_midi_sel == 0) {
                     if (set.ch > 0) set.ch--; else set.ch = 16;
-                } else {
+                } else if (glo_midi_sel == 1) {
                     if (set.glide_vel_thresh > 1u) set.glide_vel_thresh--;
+                } else {
+                    if (set.tempo_bpm > CLOCK_BPM_MIN) set.tempo_bpm--;
+                    clock_engine_set_bpm(&clock_engine, set.tempo_bpm);
+                    arp_set_tempo(&arpeggiator, set.tempo_bpm);
+                    seq_set_tempo(&sequencer, set.tempo_bpm);
                 }
                 dirty = 1;
                 t_change = fm1_ms;
@@ -591,15 +613,15 @@ static void app_main(void)
         }
         if (ui_menu_page && current_menu == 5) {
             if (ui_glo_subpage == 4) {
-                /* Subpage 4: MIDI (0 = Midi Ch, 1 = Glide Thr) */
+                /* Subpage 4: MIDI (0 = Midi Ch, 1 = Glide Thr, 2 = Tempo) */
                 for (k = 0; k < 4u; k++) {
                     (void)fm1_enc_take(ENC_KNOB1 + k);
                 }
                 e = fm1_enc_take(ENC_SELECT);
                 if (e) {
                     int32_t s = (int32_t)glo_midi_sel + e;
-                    s %= 2;
-                    if (s < 0) s += 2;
+                    s %= 3;
+                    if (s < 0) s += 3;
                     glo_midi_sel = (uint8_t)s;
                     glo_drawn_hash = ~0u;
                 }
@@ -610,11 +632,19 @@ static void app_main(void)
                         if (c < 0) c = 0;
                         if (c > 16) c = 16;
                         set.ch = (uint8_t)c;
-                    } else {
+                    } else if (glo_midi_sel == 1) {
                         int32_t t = (int32_t)set.glide_vel_thresh + e;
                         if (t < 1) t = 1;
                         if (t > 127) t = 127;
                         set.glide_vel_thresh = (uint8_t)t;
+                    } else {
+                        int32_t bpm = (int32_t)set.tempo_bpm + e;
+                        if (bpm < (int32_t)CLOCK_BPM_MIN) bpm = (int32_t)CLOCK_BPM_MIN;
+                        if (bpm > (int32_t)CLOCK_BPM_MAX) bpm = (int32_t)CLOCK_BPM_MAX;
+                        set.tempo_bpm = (uint16_t)bpm;
+                        clock_engine_set_bpm(&clock_engine, set.tempo_bpm);
+                        arp_set_tempo(&arpeggiator, set.tempo_bpm);
+                        seq_set_tempo(&sequencer, set.tempo_bpm);
                     }
                     dirty = 1;
                     t_change = fm1_ms;
@@ -732,10 +762,21 @@ static void app_main(void)
         }
 
         midi_in();
+        clock_engine_poll(&clock_engine, fm1_ms);
         if (clk_bpm && fm1_ms - clk_t0 > 2000u) clk_bpm = 0, clk_run = 0;   /* the clock has stopped coming */
         arp_poll(&arpeggiator, fm1_ms);
         seq_poll(&sequencer, fm1_ms);
         arp_ui_run();
+        if (arpeggiator.tempo_bpm != set.tempo_bpm) {
+            uint32_t new_bpm = arpeggiator.tempo_bpm;
+            if (new_bpm < CLOCK_BPM_MIN) new_bpm = CLOCK_BPM_MIN;
+            if (new_bpm > CLOCK_BPM_MAX) new_bpm = CLOCK_BPM_MAX;
+            set.tempo_bpm = (uint16_t)new_bpm;
+            clock_engine_set_bpm(&clock_engine, new_bpm);
+            seq_set_tempo(&sequencer, new_bpm);
+            dirty = 1;
+            t_change = fm1_ms;
+        }
         seq_ui_run();
         arp_apply_events();
         seq_apply_events();

@@ -151,6 +151,46 @@ int main(void)
     assert(sys.voices[2].lfo[0].phase_accumulator != sys.voices[3].lfo[0].phase_accumulator);
     printf("  Voice independence OK.\n");
 
+    /* 8. Test 4-state FREE / RTRG / SYNC / S+RT tempo sync & MIDI Start reset */
+    printf("Testing tempo-synced LFO modes (FREE/RTRG/SYNC/S+RT)...\n");
+    voice_lfo_system_init(&sys);
+    uint32_t q_inc = clock_quarter_us_to_lfo_inc(500000u); /* 120 BPM */
+    voice_lfo_set_clock(&sys, q_inc, 0u);
+
+    /* Voice 0 LFO1 = SYNC 1/4, Voice 1 LFO1 = SYNC 1/8, Voice 2 LFO1 = S+RT 1/4 */
+    voice_lfo_set_retrigger(&sys, 0, 0, LFO_MODE_SYNC);
+    voice_lfo_set_sync_div(&sys, 0, 0, CLOCK_DIV_1_4);
+    voice_lfo_set_retrigger(&sys, 1, 0, LFO_MODE_SYNC);
+    voice_lfo_set_sync_div(&sys, 1, 0, CLOCK_DIV_1_8);
+    voice_lfo_set_retrigger(&sys, 2, 0, LFO_MODE_SYNC_RETRIG);
+    voice_lfo_set_sync_div(&sys, 2, 0, CLOCK_DIV_1_4);
+    voice_lfo_set_retrigger(&sys, 3, 0, LFO_MODE_FREE);
+
+    voice_lfo_process_block(&sys, 32);
+    uint32_t p0 = sys.voices[0].lfo[0].phase_accumulator;
+    uint32_t p1 = sys.voices[1].lfo[0].phase_accumulator;
+    uint32_t p2 = sys.voices[2].lfo[0].phase_accumulator;
+    uint32_t p3 = sys.voices[3].lfo[0].phase_accumulator;
+    assert(p0 == q_inc * 32u);
+    assert(p1 >= p0 * 2u - 64u && p1 <= p0 * 2u + 64u);
+    assert(p2 == p0);
+
+    /* Note-on resets S+RT (voice 2) only; SYNC (voice 0) free-runs */
+    voice_lfo_note_on(&sys, 0);
+    voice_lfo_note_on(&sys, 2);
+    assert(sys.voices[0].lfo[0].phase_accumulator == p0);
+    assert(sys.voices[2].lfo[0].phase_accumulator == 0u);
+
+    /* MIDI Start (start_epoch bump) resets all SYNC/S+RT LFOs, leaves FREE running */
+    voice_lfo_process_block(&sys, 32);
+    p3 = sys.voices[3].lfo[0].phase_accumulator;
+    voice_lfo_set_clock(&sys, q_inc, 1u);
+    assert(sys.voices[0].lfo[0].phase_accumulator == 0u);
+    assert(sys.voices[1].lfo[0].phase_accumulator == 0u);
+    assert(sys.voices[2].lfo[0].phase_accumulator == 0u);
+    assert(sys.voices[3].lfo[0].phase_accumulator == p3);
+    printf("  Tempo sync & MIDI Start reset OK.\n");
+
     printf("=== ALL VOICE LFO TESTS PASSED! ===\n");
     return 0;
 }

@@ -125,6 +125,6 @@ static inline void ui_fmt_2d(char *buf, int16_t v)
     }
 }
 
-void ui_draw_lfo1_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], const uint8_t delay_idx[4], uint8_t active_row, uint32_t blink_on, uint32_t *p_drawn_hash);
-void ui_draw_lfo2_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], const uint8_t delay_idx[4], uint8_t active_row, uint32_t blink_on, uint32_t *p_drawn_hash);
+void ui_draw_lfo1_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], const uint8_t delay_idx[4], const uint8_t trig[4], const uint8_t div[4], uint8_t active_row, uint32_t blink_on, uint32_t *p_drawn_hash);
+void ui_draw_lfo2_pv_page(const uint8_t wave[4], const uint16_t rate_hz10[4], const uint8_t delay_idx[4], const uint8_t trig[4], const uint8_t div[4], uint8_t active_row, uint32_t blink_on, uint32_t *p_drawn_hash);
 void ui_draw_lfo_trigger_page(const uint8_t l1_trig[4], const uint8_t l2_trig[4], uint8_t active_row, uint32_t blink_on, uint32_t *p_drawn_hash);

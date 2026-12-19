@@ -236,6 +236,19 @@ static void app_audio(int32_t *out, uint32_t n)
         }
 
 
+        /* Sync unified clock to per-voice LFOs and tempo-synced delay */
+        voice_lfo_set_clock(&voice_lfos, clock_engine.quarter_inc_per_sample, clock_engine.start_epoch);
+        if (stereo_fx.delay_sync_mode) {
+            uint8_t clamped = 0u;
+            uint32_t min_frames = (STEREO_FX_MIN_DELAY_MS * AUDIO_SAMPLE_RATE) / 1000u;
+            uint32_t target = clock_div_to_delay_frames(clock_engine.quarter_us,
+                                                        stereo_fx.delay_sync_div,
+                                                        min_frames,
+                                                        STEREO_FX_MAX_DELAY_FRAMES,
+                                                        &clamped);
+            stereo_fx_set_sync_target_frames(&stereo_fx, target, clamped);
+        }
+
         /* Advance and evaluate per-voice LFOs once per audio block */
         voice_lfo_process_block(&voice_lfos, block_frames);
 
@@ -243,7 +256,7 @@ static void app_audio(int32_t *out, uint32_t n)
         stereo_fx_process_block(&stereo_fx, block_frames);
         /* Macro modulation evaluation for block-rate parameters */
         {
-            if (macro_is_dest_active(&macro_sys, MACRO_DEST_DELAY_TIME)) {
+            if (!stereo_fx.delay_sync_mode && macro_is_dest_active(&macro_sys, MACRO_DEST_DELAY_TIME)) {
                 int32_t eff_dly = macro_eval_effective(&macro_sys, MACRO_DEST_DELAY_TIME, g_midi_cc.cc_values, (int16_t)stereo_fx.delay_ms);
                 stereo_fx_set_delay_ms(&stereo_fx, eff_dly);
             }
@@ -273,7 +286,10 @@ static void app_audio(int32_t *out, uint32_t n)
                     if (eff_l1r > 250) eff_l1r = 250;
                     uint32_t rate_q15 = (uint32_t)eff_l1r * 32767u / 250u;
                     uint32_t vk;
-                    for (vk = 0; vk < NV; vk++) voice_lfo_set_rate(&voice_lfos, (uint8_t)vk, 0, rate_q15);
+                    for (vk = 0; vk < NV; vk++) {
+                        if (!(voice_lfos.voices[vk].lfo[0].trig_mode & 2u))
+                            voice_lfo_set_rate(&voice_lfos, (uint8_t)vk, 0, rate_q15);
+                    }
                 }
             }
             /* LFO 2 Rate (Macro + Aftertouch) */
@@ -294,7 +310,10 @@ static void app_audio(int32_t *out, uint32_t n)
                     if (eff_l2r > 250) eff_l2r = 250;
                     uint32_t rate_q15 = (uint32_t)eff_l2r * 32767u / 250u;
                     uint32_t vk;
-                    for (vk = 0; vk < NV; vk++) voice_lfo_set_rate(&voice_lfos, (uint8_t)vk, 1, rate_q15);
+                    for (vk = 0; vk < NV; vk++) {
+                        if (!(voice_lfos.voices[vk].lfo[1].trig_mode & 2u))
+                            voice_lfo_set_rate(&voice_lfos, (uint8_t)vk, 1, rate_q15);
+                    }
                 }
             }
         }
@@ -616,10 +635,16 @@ static void app_audio(int32_t *out, uint32_t n)
             int32_t fx_in[2] = {block_fx[2u * i], block_fx[2u * i + 1]};
             int32_t wet_left, wet_right;
             stereo_fx_process(&stereo_fx, fx_in, &wet_left, &wet_right);
-            int32_t dry_in[2] = {block_dry[2u * i], block_dry[2u * i + 1]};
-            voice_mixer_finish_master(dry_in, fx_bypassed ? 0 : stereo_fx.wet_q15, (int32_t[]){wet_left, wet_right});
-            out[(chunk + i) * 2] = dry_in[0];
-            out[(chunk + i) * 2 + 1] = dry_in[1];
+            int32_t dry_l = audio_q15_saturate(block_dry[2u * i] >> 3);
+            int32_t dry_r = audio_q15_saturate(block_dry[2u * i + 1] >> 3);
+            if (!fx_bypassed && stereo_fx.chorus.mode != JUNO_CHORUS_OFF) {
+                juno_chorus_process_sample(&stereo_fx.chorus, dry_l, dry_r, &dry_l, &dry_r);
+            }
+            int32_t wet_gain = fx_bypassed ? 0 : stereo_fx.wet_q15;
+            int32_t out_l = dry_l + (((wet_left * wet_gain) >> 15) >> 3);
+            int32_t out_r = dry_r + (((wet_right * wet_gain) >> 15) >> 3);
+            out[(chunk + i) * 2] = audio_q15_soft_clip(out_l);
+            out[(chunk + i) * 2 + 1] = audio_q15_soft_clip(out_r);
         }
     }
 }
