@@ -69,53 +69,52 @@ Split `firmware/src/dinghy.c` into clean `#include`d files so compilation stays 
 
 ## Track 2 — Velocity-Triggered Per-Voice Glide
 
-**Goal:** Give each of the 4 voices expressive, velocity-gated portamento with independent glide time.
+**Goal:** Give each of the 4 voices expressive, velocity-gated portamento coupled to the voice's Attack time.
 
 ### 2.1 Data Model (`firmware/src/glide.h` & `synth_state.h`)
 Add per-voice fields:
 ```c
 typedef enum {
-    GLIDE_MODE_OFF      = 0,  /* Never glide */
-    GLIDE_MODE_ALWAYS   = 1,  /* Always glide when active/legato */
-    GLIDE_MODE_VEL_HIGH = 2,  /* Glide when note velocity >= glide_vel_thresh */
-    GLIDE_MODE_VEL_LOW  = 3,  /* Glide when note velocity <= glide_vel_thresh */
+    GLIDE_MODE_OFF     = 0,  /* Never glide */
+    GLIDE_MODE_ALL     = 1,  /* Always glide */
+    GLIDE_MODE_VEL_LOW = 2,  /* Glide when note velocity <= threshold (softer notes glide) */
+    GLIDE_MODE_COUNT   = 3
 } glide_mode_t;
 ```
 Per voice (`v = 0..3`):
-- `uint8_t glide_mode` (`0..3`, default `GLIDE_MODE_OFF`)
-- `uint8_t glide_vel_thresh` (`1..127`, default `96`)
-- `uint8_t glide_time_idx` (`0..48`, indexing `ATTACK_STEP_TABLE`, decoupled from `env.attack_idx`; default `12`)
+- `uint8_t glide_mode` (`0..2`, default `GLIDE_MODE_OFF`, selectable independently per voice or all-4 via `ENC_ALGORITHM`)
+- `uint8_t glide_vel_thresh` (`1..127`, default `64`)
+- Glide duration stays **coupled** to `voice[v].env.attack_idx` (`ATTACK_STEP_TABLE`).
 
 ### 2.2 Trigger Logic & ISR Handoff
 - Add `volatile uint8_t pending_vel;` to each voice struct alongside `pending_note` / `pending_inc` / `pending_gate`. Write `pending_vel` *before* `chord_generation++`.
 - **Velocity source:**
   - MIDI Note-On (USB / TRS): raw velocity `1..127`.
   - SMK-37 keybed: `fm1_in.key_vel[SMK_KEY_F3 + k]` (`1..127`).
-  - FM-1 onboard keys (no velocity hardware): fixed `100` (configurable global default in `GLOBAL` menu if desired, so `VEL_HIGH`/`VEL_LOW` remain predictable from hardware keys).
-- Helper `glide_should_trigger(mode, thresh, vel)`:
+  - FM-1 onboard keys: unchanged (fixed `100`).
+- Helper `glide_should_trigger(mode, vel_thresh, vel)`:
   ```c
-  static inline uint8_t glide_should_trigger(uint8_t mode, uint8_t thresh, uint8_t vel) {
-      if (mode == GLIDE_MODE_ALWAYS)   return 1u;
-      if (mode == GLIDE_MODE_VEL_HIGH) return vel >= thresh;
-      if (mode == GLIDE_MODE_VEL_LOW)  return vel <= thresh;
+  static inline uint8_t glide_should_trigger(uint8_t mode, uint8_t vel_thresh, uint8_t vel) {
+      if (mode == GLIDE_MODE_ALL)     return 1u;
+      if (mode == GLIDE_MODE_VEL_LOW) return (vel <= vel_thresh) ? 1u : 0u;
       return 0u;
   }
   ```
-- When triggered and `cur_pitch != 0 && cur_pitch != new_inc`: call `glide_init(&voice[v].glide, cur_pitch, new_inc, voice[v].glide_time_idx)` and preserve oscillator phase + filter state (no click).
+- **Detached + Legato ("always") glide:** Trigger glide on both overlapping (legato) and detached (`IDLE`/`RELEASE`) notes whenever a prior pitch exists (`cur_pitch` or `last_chord_inc`), validating feel against the AR envelope state on real hardware. Reset DSP only when `env.level_q16 == 0`.
 - **UI (ENV page):** Expand `BTN_ENV` to 2 subpages:
-  - Subpage 0 (`ENV`): `Att`, `Rel`, `GMode` (`OFF` / `ALL` / `HI` / `LO`)
-  - Subpage 1 (`GLIDE`): `Time` (`0..48` ms readout), `VThr` (`1..127`)
-- **Macros:** Add `MACRO_DEST_V{1..4}_GLIDE_TIME` and `MACRO_DEST_V{1..4}_GLIDE_THRESH`.
+  - Subpage 0 (`ENV`): `Att`, `Rel`, `Glide` (`OFF` / `ALL` / `VEL`)
+  - Subpage 1 (`GLIDE`): `Mode` (`OFF` / `ALL` / `VEL`), `VThr` (`1..127`), `Att` (coupled time `0..48`)
+- **Macros:** Optional follow-up after hardware audition (`MACRO_DEST_V{1..4}_GLIDE_THRESH`).
 
 ### 2.3 Verification Gate
-- Extend `tests/glide_test.c` and `tests/glide_voice_integration_test.c` covering all 4 modes, boundary velocities (`thresh - 1`, `thresh`, `thresh + 1`), and decoupled `glide_time_idx`.
-- Audition MIDI script in `tests/run_host.sh` with mixed soft/hard velocities confirming audible glide only on gated notes.
+- Extend `tests/glide_test.c` and `tests/glide_voice_integration_test.c` covering `OFF`, `ALL`, `VEL_LOW`, boundary velocities (`thresh - 1`, `thresh`, `thresh + 1`), detached glide from `last_chord_inc`, and per-voice independence.
+- Audition on FM-1 hardware (`build/Chord_Occupanther.fwsc`) before committing Track 2.
 
 ---
 
 ## Track 3 — Tempo-Synced DSP & Expanded Stereo FX
 
-**Goal:** Unify clock timing across Arp, Sequencer, LFOs, and Stereo Delay, and enrich the FX bus without blowing the `2.9 ms` audio ISR target or `.pool`.
+**Goal:** Unify clock timing across Arp, Sequencer, LFOs, and Stereo Delay, and add a Juno-style dual-tap stereo chorus without blowing the `2.9 ms` audio ISR target or `.pool`.
 
 ### 3.1 Unified Clock Engine (`firmware/src/clock_engine.h`)
 - Extract clock tracking from `arpeggiator.h` / `sequencer.h` into a shared fixed-point engine:
@@ -124,29 +123,27 @@ Per voice (`v = 0..3`):
   - Precompute division LUTs (`1/1`, `1/2`, `1/2D`, `1/2T`, `1/4`, `1/4D`, `1/4T`, `1/8`, `1/8D`, `1/8T`, `1/16`, `1/16D`, `1/16T`, `1/32`, `1/32T`) as **exact integer ratios** (`num`, `den`) so all rate math uses **32-bit multiply/divide only** (zero 64-bit division!).
 
 ### 3.2 Tempo-Synced LFOs (`voice_lfo.c` / `.h`)
-- Add per-LFO `sync_mode` (`FREE` / `SYNC`), `sync_div_idx` (`0..14`), and `phase_reset_on_start` (`0`/`1`).
+- **Granularity:** Per-voice / per-LFO `sync_mode` (`FREE` / `SYNC`), `sync_div_idx` (`0..14`), and optional `phase_reset_on_start`.
+- **UI design note (TBD before implementing Track 3):** Design a clean, uncluttered GUI layout before editing LFO screens.
 - At block rate when `sync_mode == SYNC`, compute `inc_per_block` from `clock_engine` quarter-note period × division ratio.
-- UI: add sync toggle & division readout to LFO subpages 1 & 3 (or subpage 4).
 
-### 3.3 Tempo-Synced Delay & Expanded Stereo FX (`stereo_fx.h`)
+### 3.3 Tempo-Synced Delay & Juno Chorus (`stereo_fx.h`)
 - **Delay sync:** Add `delay_sync_mode` (`MS` / `SYNC`) and `delay_div_idx`; compute target frames from `clock_engine`, clamped to `STEREO_FX_MAX_DELAY_FRAMES` (`32,940` ≈ `747 ms`). Slew delay-time changes to prevent clicks.
-- **Tape drive (pre/post feedback):** Lightweight integer soft-saturation curve (`x - x^3/3` in Q15 or piecewise knee LUT) with `drive_amt` (`0..127`). Near-zero CPU cost.
 - **Juno-style stereo chorus (dual-tap BBD):**
   - Allocate short interleaved delay line in `.pool` (`2 × 512` frames = **`4,096 B`** — tiny!).
-  - Fixed-point quadrature triangle/sine LFO modulating read taps (±2–6 ms), 3 modes (`OFF` / `I` / `II` / `I+II`).
-- **Light stereo reverb (stretch goal, gated by ISR profiling):**
-  - Only add a compact Schroeder/Dattorro-lite tank (`~24–32 KB` in `.pool`) if `fm1_ticks()` profiling shows total `app_audio()` stays comfortably **`< 2.5 ms`** with 4 active voices + chorus + delay + drive.
+  - Fixed-point quadrature triangle/sine LFO modulating read taps (±2–6 ms), 4 modes (`OFF` / `I` / `II` / `I+II`).
+- *(Deferred out of V2.0 FX scope: tape drive and reverb.)*
 
 ### 3.4 Verification Gate
 - New `tests/clock_engine_test.c` verifying BPM ↔ LFO inc ↔ delay frames across `30..300 BPM` with zero 64-bit division and strict clamp at 747 ms.
-- Extend `tests/stereo_fx_test.c` for chorus modulation, drive saturation bounds, and sync clamping.
+- Extend `tests/stereo_fx_test.c` for chorus modulation and sync clamping.
 - Profile worst-case 4-voice block on real FM-1 hardware (`fm1_ticks()`) and record peak µs in `reports/`.
 
 ---
 
 ## Track 4 — Custom Graphics GUI Overhaul
 
-**Goal:** Replace text-heavy screens with crisp, cohesive, custom-designed vector/pixel graphics aligned with `FM1.ai` and `assets/UI templates/`, while maintaining fast flicker-free SPI DMA updates and `LCD_IDLE` MIDI responsiveness.
+**Goal:** Deliver a **custom boot splash screen**, **refined rotary dial graphics**, and **more readable text across all menus**, aligned with `FM1.ai` and `assets/UI templates/`, while maintaining fast flicker-free SPI DMA updates and `LCD_IDLE` MIDI responsiveness.
 
 ### 4.1 Build-Time Asset Pipeline (`tools/gen_assets.py` → `firmware/gen/ui_assets.h`)
 - Python script using **Pillow** (already a build dependency) to convert PNG/SVG-exported artwork in `assets/` into `const` C arrays stored in **XIP Flash (0 bytes RAM)**:

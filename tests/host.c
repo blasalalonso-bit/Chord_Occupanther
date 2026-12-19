@@ -389,3 +389,5 @@ int main(int argc, char **argv)
 
 enum { FM1_ADC_BATT = 3, FM1_ADC_MASTER = 4 };
 int32_t fm1_adc_read(uint32_t ch) { return 0; }
+void sysex_trigger_export(uint8_t cmd, int16_t slot) { (void)cmd; (void)slot; }
+void sysex_trigger_export_buffer(uint8_t cmd, const uint8_t *buf, uint32_t len) { (void)cmd; (void)buf; (void)len; }

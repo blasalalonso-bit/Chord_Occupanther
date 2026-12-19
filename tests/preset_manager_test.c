@@ -73,6 +73,12 @@ enum { BTN_OCT_DOWN = 0, BTN_OCT_UP = 1, BTN_FX = 2, BTN_SEL = 3, BTN_ENV = 4, B
        BTN_GLO = 7, BTN_HOME = 8, BTN_SAVE = 9, BTN_ARP = 10, BTN_SEQ = 11, BTN_PLAY = 12, BTN_REC = 13 };
 enum { ENC_SELECT = 0, ENC_ALGORITHM = 1, ENC_KNOB1 = 2, ENC_KNOB2 = 3, ENC_KNOB3 = 4, ENC_KNOB4 = 5, ENC_PRESETS = 6 };
 
+#ifndef C_BLACK
+#define C_BLACK 0x0000u
+#endif
+void sysex_trigger_export(uint8_t cmd, int16_t slot) { (void)cmd; (void)slot; }
+void sysex_trigger_export_buffer(uint8_t cmd, const uint8_t *buf, uint32_t len) { (void)cmd; (void)buf; (void)len; }
+
 #include "preset_manager.h"
 #include "preset_manager.c"
 
@@ -299,10 +305,10 @@ int main(void)
     preset_manager_close();
 
     /* 9. Regression test: patches (slots 0..3) and chords (slot 4) do not collide */
-    g_test_captured[0] = 100; execute_preset_save(8,  "PATCH SLOT0_8   ");
-    g_test_captured[0] = 101; execute_preset_save(16, "PATCH SLOT1_16  ");
-    g_test_captured[0] = 102; execute_preset_save(32, "PATCH SLOT2_32  ");
-    g_test_captured[0] = 103; execute_preset_save(48, "PATCH SLOT3_48  ");
+    g_test_captured[0] = 100; execute_category_save(PRESET_CAT_PATCH, 8,  "PATCH SLOT0_8   ");
+    g_test_captured[0] = 101; execute_category_save(PRESET_CAT_PATCH, 16, "PATCH SLOT1_16  ");
+    g_test_captured[0] = 102; execute_category_save(PRESET_CAT_PATCH, 32, "PATCH SLOT2_32  ");
+    g_test_captured[0] = 103; execute_category_save(PRESET_CAT_PATCH, 48, "PATCH SLOT3_48  ");
     execute_category_save(PRESET_CAT_CHORD, 2, "CHORD SLOT4_2   ");
 
     /* Re-initialize from mock flash to prove persistence across all non-overlapping slots */
@@ -310,10 +316,10 @@ int main(void)
     mock_blob_load_rc = 0;
     preset_manager_init(test_capture, test_recall);
 
-    assert(execute_preset_load(8)  && g_test_recalled[0] == 100 && strncmp(g_test_recalled_name, "PATCH SLOT0_8",  13) == 0);
-    assert(execute_preset_load(16) && g_test_recalled[0] == 101 && strncmp(g_test_recalled_name, "PATCH SLOT1_16", 14) == 0);
-    assert(execute_preset_load(32) && g_test_recalled[0] == 102 && strncmp(g_test_recalled_name, "PATCH SLOT2_32", 14) == 0);
-    assert(execute_preset_load(48) && g_test_recalled[0] == 103 && strncmp(g_test_recalled_name, "PATCH SLOT3_48", 14) == 0);
+    assert(execute_category_load(PRESET_CAT_PATCH, 8)  && g_test_recalled[0] == 100 && strncmp(g_test_recalled_name, "PATCH SLOT0_8",  13) == 0);
+    assert(execute_category_load(PRESET_CAT_PATCH, 16) && g_test_recalled[0] == 101 && strncmp(g_test_recalled_name, "PATCH SLOT1_16", 14) == 0);
+    assert(execute_category_load(PRESET_CAT_PATCH, 32) && g_test_recalled[0] == 102 && strncmp(g_test_recalled_name, "PATCH SLOT2_32", 14) == 0);
+    assert(execute_category_load(PRESET_CAT_PATCH, 48) && g_test_recalled[0] == 103 && strncmp(g_test_recalled_name, "PATCH SLOT3_48", 14) == 0);
     assert(execute_category_load(PRESET_CAT_CHORD, 2));
     assert(strncmp(g_chord_bank[2].name, "CHORD SLOT4_2", 13) == 0);
 
