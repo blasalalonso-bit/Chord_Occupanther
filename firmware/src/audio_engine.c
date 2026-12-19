@@ -143,15 +143,22 @@ static void audio_install_pending(void)
             voice[v].last_chord_inc = new_inc;
             voice[v].note = new_note;
             voice[v].gate = new_gate;
+            voice[v].velocity = new_gate;
             /* Smooth retrigger: resume the attack from the current envelope level
              * instead of slamming it to zero (which clicks on a mid-release or
              * sustaining voice). Blank voices are forced idle/silent. */
             ar_envelope_note_on(&voice[v].env);
             voice_lfo_note_on(&voice_lfos, (uint8_t)v);
+        } else if (new_note != NOTE_NONE && new_gate == 0) {
+            /* Fast tap released before the ISR consumed the pending note:
+             * drop gate so any active release tail decays smoothly instead of
+             * hard-muting amp/level to zero. */
+            voice[v].gate = 0;
         } else {
             voice[v].glide.active = 0;
             voice[v].note = NOTE_NONE;
             voice[v].gate = 0;
+            voice[v].velocity = 0;
             voice[v].inc = 0;
             voice[v].env.level_q16 = 0;
             voice[v].env.state = AR_STATE_IDLE;
@@ -628,7 +635,6 @@ static void queue_voice_transition(const int8_t notes[CHORD_VOICE_COUNT], uint32
         voice[v].pending_inc = notes[v] == NOTE_NONE ? 0u : note_phase_inc((uint8_t)notes[v]);
         voice[v].pending_vel = v_midi;
         voice[v].pending_gate = notes[v] == NOTE_NONE ? 0 : (int32_t)(vel * 90u);
-        voice[v].velocity = voice[v].pending_gate;
     }
     chord_generation++;
 }
@@ -638,7 +644,6 @@ static void arp_apply_event(const arp_event_t *event)
     if (event->release_voice >= 0 && event->release_voice < (int8_t)NV) {
         uint32_t rv = (uint8_t)event->release_voice;
         voice[rv].gate = 0;
-        voice[rv].velocity = 0;
         voice[rv].glide.active = 0;
     }
     if (event->gate && event->voice >= 0 && event->voice < (int8_t)NV) {
@@ -717,8 +722,8 @@ static void stop(uint32_t note)
     if (arpeggiator.mode != ARP_OFF)
         arp_release(&arpeggiator, note);
     if (fading_chord || audio_generation != chord_generation) {
-        int8_t silent[CHORD_VOICE_COUNT] = {NOTE_NONE, NOTE_NONE, NOTE_NONE, NOTE_NONE};
-        queue_voice_transition(silent, 0);
+        for (v = 0; v < NV; v++)
+            voice[v].pending_gate = 0;
     }
     for (v = 0; v < NV; v++)
         voice[v].gate = 0;

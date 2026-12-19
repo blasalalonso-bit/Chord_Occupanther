@@ -15,7 +15,6 @@
  * Rules of the road (the chip has no FPU and no libgcc): integers only, no float, no 64-bit division.
  * tests/host.c runs this file on a computer: the screen as a PNG, the sound as a WAV.
  * What platform.c offers: docs/API.md. The chip's rules: docs/RULES.md. */
-static void poll_attack_adc(void);
 static void app_idle(void);
 #define LCD_IDLE app_idle                       /* while the screen's DMA runs: MIDI in (platform.c) */
 #define APP_NAME "Chord Occupanther"        /* the rescue and the crash screen say this */
@@ -733,7 +732,6 @@ static void app_main(void)
         }
 
         midi_in();
-        poll_attack_adc();
         if (clk_bpm && fm1_ms - clk_t0 > 2000u) clk_bpm = 0, clk_run = 0;   /* the clock has stopped coming */
         arp_poll(&arpeggiator, fm1_ms);
         seq_poll(&sequencer, fm1_ms);
@@ -861,37 +859,6 @@ static void app_main(void)
         if (dirty && quiet() && fm1_ms - t_change > 2000u) {   /* 2 s after the change, when silent (an erase stalls the sound) */
             settings_save(&set, sizeof set);
             dirty = 0;
-        }
-    }
-}
-
-/* ---- ADC Mapping for Attack Time ---- */
-static int32_t attack_knob_avg = 512 * 16;
-static uint32_t current_attack_ms = 5;
-
-/* Maps 0..1023 to 5..2000 with a pseudo-logarithmic curve using integer math */
-static uint32_t adc_to_attack_ms(uint16_t adc_val)
-{
-    /* Simple mapping: val is 0-1023. 
-       We want 5ms at 0, 2000ms at 1023.
-       Curve: ms = 5 + ((val * val) / 524) approx */
-    uint32_t ms = 5 + ((uint32_t)adc_val * adc_val) / 524;
-    return (ms > 2000) ? 2000 : ms;
-}
-
-static void poll_attack_adc(void)
-{
-    int32_t a = fm1_adc_read(FM1_ADC_MASTER); /* Reusing Master channel for testing or change if needed */
-    if (a >= 0) {
-        attack_knob_avg += (a * 16 - attack_knob_avg) / 16; /* Hysteresis/Smoothing */
-        uint32_t k10 = (uint32_t)(attack_knob_avg / 16);
-        uint32_t new_attack = adc_to_attack_ms((uint16_t)k10);
-        
-        if (new_attack != current_attack_ms) {
-            current_attack_ms = new_attack;
-            for (uint32_t k = 0; k < NV; k++) {
-                ar_envelope_set_attack_ms(&voice[k].env, current_attack_ms);
-            }
         }
     }
 }
