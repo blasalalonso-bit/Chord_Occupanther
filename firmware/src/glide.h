@@ -7,6 +7,21 @@
 
 #define GLIDE_BLOCK_SIZE 32u
 #define GLIDE_SAMPLES_PER_MS 44u
+#define GLIDE_DEFAULT_VEL_THRESH 64u
+
+typedef enum {
+    GLIDE_MODE_OFF     = 0,  /* Never glide */
+    GLIDE_MODE_ALL     = 1,  /* Always glide */
+    GLIDE_MODE_VEL_LOW = 2,  /* Glide when note velocity <= threshold (softer notes glide) */
+    GLIDE_MODE_COUNT   = 3
+} glide_mode_t;
+
+static inline uint8_t glide_should_trigger(uint8_t mode, uint8_t vel_thresh, uint8_t vel)
+{
+    if (mode == GLIDE_MODE_ALL)     return 1u;
+    if (mode == GLIDE_MODE_VEL_LOW) return (vel <= vel_thresh) ? 1u : 0u;
+    return 0u;
+}
 
 typedef struct {
     uint32_t target_inc;    /* Target unbent phase increment */

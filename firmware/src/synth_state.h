@@ -26,15 +26,16 @@ static struct {
     volatile uint32_t pending_inc;
     volatile int32_t pending_gate;
     volatile int8_t pending_note;
-    uint8_t glide_enabled;
+    volatile uint8_t pending_vel; /* raw MIDI velocity 1..127 for velocity-gated glide */
+    uint8_t glide_mode;           /* glide_mode_t: 0=OFF, 1=ALL, 2=VEL_LOW */
     glide_t glide;
     uint8_t legato_takeover;   /* 1: this voice took over legato, skip crossfade */
     uint32_t last_chord_inc; /* last chord pitch increment for glide continuity */
 } voice[NV] = {
-    {.note = NOTE_NONE, .pending_note = NOTE_NONE, .last_chord_inc = 0},
-    {.note = NOTE_NONE, .pending_note = NOTE_NONE, .last_chord_inc = 0},
-    {.note = NOTE_NONE, .pending_note = NOTE_NONE, .last_chord_inc = 0},
-    {.note = NOTE_NONE, .pending_note = NOTE_NONE, .last_chord_inc = 0}
+    {.note = NOTE_NONE, .pending_note = NOTE_NONE, .pending_vel = 100u, .last_chord_inc = 0},
+    {.note = NOTE_NONE, .pending_note = NOTE_NONE, .pending_vel = 100u, .last_chord_inc = 0},
+    {.note = NOTE_NONE, .pending_note = NOTE_NONE, .pending_vel = 100u, .last_chord_inc = 0},
+    {.note = NOTE_NONE, .pending_note = NOTE_NONE, .pending_vel = 100u, .last_chord_inc = 0}
 };
 static volatile uint32_t bend_q16 = 65536;      /* the pitch wheel: the steps times this / 65536 */
 static volatile int32_t wheel_bend_bd = 0;
@@ -81,7 +82,6 @@ static arp_event_t held_arp_event;
 static uint32_t held_arp_event_valid;
 static uint32_t current_trigger = 255u, mapper_input_note = CHORD_TRIGGER_FIRST;
 static uint32_t ui_mapper_page = 1u, ui_edit_page, ui_fx_page, ui_env_page, ui_osc_page, ui_lfo_page, ui_menu_page, ui_menu_page_drawn = ~0u;
-static uint32_t selected_voice;
 
 /* UI State Variables for FX, EDIT, SEL, and ENV menus */
 static uint8_t ui_fx_subpage = 0;
@@ -127,7 +127,8 @@ static struct {
     int8_t bend_depths[4];
     int8_t bend_cents[4];
     int8_t aft_depths[20];
-} set = {0, 0, 5, 100, 0, 100, 0, {2, 2, 2, 2}, {100, 100, 100, 100}, {0}};
+    uint8_t glide_vel_thresh; /* global velocity threshold 1..127 for GLIDE_MODE_VEL_LOW */
+} set = {0, 0, 5, 100, 0, 100, 0, {2, 2, 2, 2}, {100, 100, 100, 100}, {0}, GLIDE_DEFAULT_VEL_THRESH};
 
 /* Aftertouch amount curve: fine steps near zero, coarser towards ±100%.
  * Index 14 is 0 (off); positives 1,2,3,4,5,10,15,20,25,30,40,50,75,100.
@@ -222,6 +223,7 @@ static bool  patch_is_modified(void);
 /* Global Macro UI state */
 static uint8_t ui_glo_subpage = 0;   /* 0: BEND, 1: AFTCH, 2: Macro 1, 3: Macro 2, 4: MIDI */
 static uint8_t glo_macro_sel = 0;    /* 0: Source CC, 1: Group 0 (links 0..3), 2: Group 1 (links 4..7), 3: Group 2 (links 8..11) */
+static uint8_t glo_midi_sel = 0;     /* 0: Midi Ch, 1: Glide Thr */
 static macro_system_t macro_sys;
 
 /* Transient toast banner for shortcut binding */

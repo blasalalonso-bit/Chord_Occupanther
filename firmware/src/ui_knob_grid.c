@@ -7,6 +7,7 @@ static const char *const UI_WAV_NAMES[4] = { "Sn", "Tri", "Saw", "Sqr" };
 static const char *const UI_FRQ_NAMES[7] = { "80", "160", "320", "640", "1.2", "2.5", "5.1" };
 static const char *const UI_HPF_NAMES[4] = { "Flat", "Bass", "100H", "250H" };
 static const char *const UI_SUS_NAMES[2] = { "off", "on" };
+static const char *const UI_GLIDE_MODE_NAMES[3] = { "OFF", "ALL", "VEL" };
 static const char *const UI_LFO_DEST_NAMES[2] = { "VCA", "FX" };
 static const char *const UI_LFO_TRIG_NAMES[2] = { "FREE", "RETRIG" };
 static const char *const UI_LFO_SHAPE_NAMES[5] = { "Sine", "Tri", "Saw", "Square", "Noise" };
@@ -323,7 +324,7 @@ static void ui_draw_osc_page(const uint8_t wav[4], const uint8_t spw[4], const u
         *p_drawn_hash = hash;
 }
 
-/* ---- All Page: ENVELOPES (BTN_ENV Menu) ---- */
+/* ---- All Page: ENVELOPES (BTN_ENV Subpage 0) ---- */
 static void ui_draw_env_page(const uint8_t att[4], const uint8_t rel[4], const uint8_t gld[4],
                              uint8_t active_row, uint32_t blink_on,
                              uint32_t *p_drawn_hash)
@@ -350,8 +351,8 @@ static void ui_draw_env_page(const uint8_t att[4], const uint8_t rel[4], const u
     for (i = 0; i < 4; i++) {
         s_att[i] = att[i];
         s_rel[i] = rel[i];
-        s_gld[i] = gld[i] ? 1 : 0;
-        gld_strs[i] = UI_SUS_NAMES[s_gld[i]];
+        s_gld[i] = gld[i] <= 2u ? gld[i] : 2;
+        gld_strs[i] = UI_GLIDE_MODE_NAMES[s_gld[i]];
     }
 
     /* Row 0: Att (cy = 76, range 0..48) */
@@ -360,8 +361,8 @@ static void ui_draw_env_page(const uint8_t att[4], const uint8_t rel[4], const u
     /* Row 1: Rel (cy = 136, range 0..48) */
     ui_draw_all_row(136, "Rel", active_row == 1, blink_on, s_rel, 48, NULL);
 
-    /* Row 2: Glide (cy = 199, 2 discrete states: max_steps = 1) */
-    ui_draw_all_row(199, "Glide", active_row == 2, blink_on, s_gld, 1, gld_strs);
+    /* Row 2: Glide mode (cy = 199, 3 discrete states: OFF / ALL / VEL) */
+    ui_draw_all_row(199, "Glide", active_row == 2, blink_on, s_gld, 2, gld_strs);
 
     if (p_drawn_hash)
         *p_drawn_hash = hash;

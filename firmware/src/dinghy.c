@@ -103,11 +103,14 @@ static void app_main(void)
         voice[k].amp = 0;
         voice[k].gate = 0;
         voice[k].inc = 0;
-        voice[k].glide_enabled = 0;
+        voice[k].glide_mode = GLIDE_MODE_OFF;
+        voice[k].pending_vel = 100u;
         voice[k].glide.active = 0;
     }
     if (settings_load(&set, sizeof set) || (int8_t)set.oct < -2 || (int8_t)set.oct > 2 || set.ch > 16u)
         set.oct = 0, set.ch = 0;
+    if (set.glide_vel_thresh < 1u || set.glide_vel_thresh > 127u)
+        set.glide_vel_thresh = GLIDE_DEFAULT_VEL_THRESH;
 
     /* Apply the factory INIT PATCH from flash preset slot 0 so the running
      * engine state matches the stored preset (rather than hardcoded C defaults
@@ -270,8 +273,9 @@ static void app_main(void)
                                 dirty = 1;
                                 t_change = fm1_ms;
                             } else if (ui_glo_subpage == 4) {
-                                /* Page4 (MIDI): Set Midi Ch to "All/omni" */
+                                /* Page4 (MIDI): Reset Midi Ch to "all" and Glide Thr to default */
                                 set.ch = 0;
+                                set.glide_vel_thresh = GLIDE_DEFAULT_VEL_THRESH;
                                 glo_drawn_hash = ~0u;
                                 dirty = 1;
                                 t_change = fm1_ms;
@@ -280,6 +284,7 @@ static void app_main(void)
                             /* Page cycling when not in GLOBAL menu */
                             ui_glo_subpage = (ui_glo_subpage + 1u) % 5u;
                             glo_macro_sel = (ui_glo_subpage == 1) ? 1u : 0u;
+                            if (ui_glo_subpage == 4) glo_midi_sel = 0;
                             glo_drawn_hash = ~0u;
                             ui_clear_screen_on_switch();
                         }
@@ -342,13 +347,14 @@ static void app_main(void)
         }
         if (b & (1u << BTN_ENV)) {
             ui_env_page = 1u;
+            env_row = 0;
             ui_menu_page = 0;
             ui_mapper_page = 0;
             ui_edit_page = 0;
             ui_fx_page = 0;
             ui_osc_page = 0;
             ui_lfo_page = 0;
-            current_menu = 2;
+            current_menu = MENU_ENV;
             current_page = 0;
             ui_clear_screen_on_switch();
         }
@@ -399,6 +405,7 @@ static void app_main(void)
             if (ui_menu_page && current_menu == 5) {
                 ui_glo_subpage = (ui_glo_subpage + 1u) % 5u;
                 glo_macro_sel = (ui_glo_subpage == 1) ? 1u : 0u;
+                if (ui_glo_subpage == 4) glo_midi_sel = 0;
                 glo_drawn_hash = ~0u;
                 ui_clear_screen_on_switch();
             } else {
@@ -493,13 +500,21 @@ static void app_main(void)
         }
         if (ui_menu_page && current_menu == 5 && ui_glo_subpage == 4) {
             if (b & (1u << BTN_OCT_UP)) {
-                if (set.ch < 16) set.ch++; else set.ch = 0;
+                if (glo_midi_sel == 0) {
+                    if (set.ch < 16) set.ch++; else set.ch = 0;
+                } else {
+                    if (set.glide_vel_thresh < 127u) set.glide_vel_thresh++;
+                }
                 dirty = 1;
                 t_change = fm1_ms;
                 glo_drawn_hash = ~0u;
             }
             if (b & (1u << BTN_OCT_DOWN)) {
-                if (set.ch > 0) set.ch--; else set.ch = 16;
+                if (glo_midi_sel == 0) {
+                    if (set.ch > 0) set.ch--; else set.ch = 16;
+                } else {
+                    if (set.glide_vel_thresh > 1u) set.glide_vel_thresh--;
+                }
                 dirty = 1;
                 t_change = fm1_ms;
                 glo_drawn_hash = ~0u;
@@ -577,17 +592,31 @@ static void app_main(void)
         }
         if (ui_menu_page && current_menu == 5) {
             if (ui_glo_subpage == 4) {
-                /* Subpage 4: MIDI */
+                /* Subpage 4: MIDI (0 = Midi Ch, 1 = Glide Thr) */
                 for (k = 0; k < 4u; k++) {
                     (void)fm1_enc_take(ENC_KNOB1 + k);
                 }
-                (void)fm1_enc_take(ENC_SELECT);
+                e = fm1_enc_take(ENC_SELECT);
+                if (e) {
+                    int32_t s = (int32_t)glo_midi_sel + e;
+                    s %= 2;
+                    if (s < 0) s += 2;
+                    glo_midi_sel = (uint8_t)s;
+                    glo_drawn_hash = ~0u;
+                }
                 e = fm1_enc_take(ENC_ALGORITHM);
                 if (e) {
-                    int32_t c = (int32_t)set.ch + e;
-                    if (c < 0) c = 0;
-                    if (c > 16) c = 16;
-                    set.ch = (uint8_t)c;
+                    if (glo_midi_sel == 0) {
+                        int32_t c = (int32_t)set.ch + e;
+                        if (c < 0) c = 0;
+                        if (c > 16) c = 16;
+                        set.ch = (uint8_t)c;
+                    } else {
+                        int32_t t = (int32_t)set.glide_vel_thresh + e;
+                        if (t < 1) t = 1;
+                        if (t > 127) t = 127;
+                        set.glide_vel_thresh = (uint8_t)t;
+                    }
                     dirty = 1;
                     t_change = fm1_ms;
                     glo_drawn_hash = ~0u;

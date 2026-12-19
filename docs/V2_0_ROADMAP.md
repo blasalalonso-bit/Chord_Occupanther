@@ -83,7 +83,7 @@ typedef enum {
 ```
 Per voice (`v = 0..3`):
 - `uint8_t glide_mode` (`0..2`, default `GLIDE_MODE_OFF`, selectable independently per voice or all-4 via `ENC_ALGORITHM`)
-- `uint8_t glide_vel_thresh` (`1..127`, default `64`)
+- `uint8_t set.glide_vel_thresh` (`1..127`, global default `64`, edited in `GLOBAL → MIDI`)
 - Glide duration stays **coupled** to `voice[v].env.attack_idx` (`ATTACK_STEP_TABLE`).
 
 ### 2.2 Trigger Logic & ISR Handoff
@@ -101,9 +101,9 @@ Per voice (`v = 0..3`):
   }
   ```
 - **Detached + Legato ("always") glide:** Trigger glide on both overlapping (legato) and detached (`IDLE`/`RELEASE`) notes whenever a prior pitch exists (`cur_pitch` or `last_chord_inc`), validating feel against the AR envelope state on real hardware. Reset DSP only when `env.level_q16 == 0`.
-- **UI (ENV page):** Expand `BTN_ENV` to 2 subpages:
-  - Subpage 0 (`ENV`): `Att`, `Rel`, `Glide` (`OFF` / `ALL` / `VEL`)
-  - Subpage 1 (`GLIDE`): `Mode` (`OFF` / `ALL` / `VEL`), `VThr` (`1..127`), `Att` (coupled time `0..48`)
+- **UI (streamlined):**
+  - `BTN_ENV` (single page): `Att`, `Rel`, `Glide` (`OFF` / `ALL` / `VEL` per voice)
+  - `GLOBAL → MIDI`: `Midi Ch` (`all`, `1..16`), `Glide Thr` (`1..127`, global threshold, `ENC_SELECT` switches row)
 - **Macros:** Optional follow-up after hardware audition (`MACRO_DEST_V{1..4}_GLIDE_THRESH`).
 
 ### 2.3 Verification Gate

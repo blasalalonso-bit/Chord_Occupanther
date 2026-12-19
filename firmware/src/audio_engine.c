@@ -114,39 +114,33 @@ static void audio_install_pending(void)
         int8_t new_note = voice[v].pending_note;
         uint32_t new_inc = voice[v].pending_inc;
         int32_t new_gate = voice[v].pending_gate;
+        uint8_t new_vel = voice[v].pending_vel;
 
         /* Check if new note is sounding */
         if (new_note != NOTE_NONE && new_gate > 0) {
             uint32_t cur_pitch = voice[v].glide.active ? (uint32_t)voice[v].glide.cur_inc : voice[v].inc;
-#if EXPERIMENTAL_SINGLE_VOICE_HANDOFF
-            int is_sustain = (voice[v].env.state == AR_STATE_SUSTAIN);
-            if (is_sustain && voice[v].glide_enabled && voice[v].note != NOTE_NONE && cur_pitch != 0 && cur_pitch != new_inc) {
-                /* Preserved sustain/legato glide behavior intact */
-                glide_init(&voice[v].glide, cur_pitch, new_inc, voice[v].env.attack_idx);
-                voice[v].inc = cur_pitch;
-                /* Continuous phase and filter state during glide: do not reset DSP */
+            uint32_t start_pitch = (cur_pitch != 0u) ? cur_pitch : voice[v].last_chord_inc;
+            uint8_t do_glide = glide_should_trigger(voice[v].glide_mode, set.glide_vel_thresh, new_vel);
+
+            /* Detached + legato glide: trigger whenever a previous pitch exists
+             * (cur_pitch on overlapping notes, last_chord_inc after release/idle)
+             * and the voice's glide mode/velocity gate passes. */
+            if (do_glide && start_pitch != 0u && start_pitch != new_inc) {
+                glide_init(&voice[v].glide, start_pitch, new_inc, voice[v].env.attack_idx);
+                voice[v].inc = start_pitch;
+                /* Safe DSP reset only when completely silent; preserve phase/filter
+                 * continuity when mid-attack, sustain, or release. */
+                if (voice[v].env.level_q16 == 0)
+                    audio_reset_voice_dsp(v);
             } else {
                 voice[v].glide.active = 0;
                 voice[v].inc = new_inc;
-                /* Non-legato handoff: only reset DSP when starting from silent idle (level_q16 == 0 and note == NOTE_NONE).
-                 * When transitioning with level_q16 > 0, preserve phase and filter continuity to prevent clicks. */
+                /* Only reset DSP when starting from silence; preserve phase/filter
+                 * continuity on non-silent transitions to prevent clicks. */
                 if (voice[v].note == NOTE_NONE || voice[v].env.level_q16 == 0)
                     audio_reset_voice_dsp(v);
             }
-#else
-            if (voice[v].glide_enabled && voice[v].note != NOTE_NONE && cur_pitch != 0 && cur_pitch != new_inc) {
-                glide_init(&voice[v].glide, cur_pitch, new_inc, voice[v].env.attack_idx);
-                voice[v].inc = cur_pitch;
-                /* Continuous phase and filter state during glide: do not reset DSP */
-            } else {
-                voice[v].glide.active = 0;
-                voice[v].inc = new_inc;
-                /* Only reset DSP when starting from silence; on legato retrigger
-                 * keep the phase/filter running to avoid a waveform click. */
-                if (voice[v].note == NOTE_NONE)
-                    audio_reset_voice_dsp(v);
-            }
-#endif
+            voice[v].last_chord_inc = new_inc;
             voice[v].note = new_note;
             voice[v].gate = new_gate;
             /* Smooth retrigger: resume the attack from the current envelope level
@@ -628,9 +622,11 @@ static uint32_t last_note = 255, arp_velocity = 100;
 static void queue_voice_transition(const int8_t notes[CHORD_VOICE_COUNT], uint32_t vel)
 {
     uint32_t v;
+    uint8_t v_midi = (vel > 127u) ? 127u : (uint8_t)vel;
     for (v = 0; v < NV; v++) {
         voice[v].pending_note = notes[v];
         voice[v].pending_inc = notes[v] == NOTE_NONE ? 0u : note_phase_inc((uint8_t)notes[v]);
+        voice[v].pending_vel = v_midi;
         voice[v].pending_gate = notes[v] == NOTE_NONE ? 0 : (int32_t)(vel * 90u);
         voice[v].velocity = voice[v].pending_gate;
     }
@@ -649,31 +645,23 @@ static void arp_apply_event(const arp_event_t *event)
         uint32_t v = (uint8_t)event->voice;
         uint32_t new_inc = note_phase_inc((uint8_t)event->note);
         uint32_t cur_pitch = voice[v].glide.active ? (uint32_t)voice[v].glide.cur_inc : voice[v].inc;
-        /* Use last_chord_inc as the starting point for glide when:
-         * - glide_enabled is set, AND
-         * - the voice had a previous chord pitch (last_chord_inc != 0), AND
-         * - we're not starting from completely silent (note != NOTE_NONE or we have stored pitch)
-         * This allows glide continuity even after silent transitions or NOTE_NONE states */
-        if (voice[v].glide_enabled && voice[v].last_chord_inc != 0 && cur_pitch != 0 && cur_pitch != new_inc) {
-            glide_init(&voice[v].glide, voice[v].last_chord_inc, new_inc, voice[v].env.attack_idx);
-            voice[v].inc = voice[v].last_chord_inc;
-        } else if (voice[v].glide_enabled && voice[v].note != NOTE_NONE && cur_pitch != 0 && cur_pitch != new_inc) {
-            /* Legacy glide from current pitch (for backwards compatibility) */
-            glide_init(&voice[v].glide, cur_pitch, new_inc, voice[v].env.attack_idx);
-            voice[v].inc = cur_pitch;
+        uint32_t start_pitch = (cur_pitch != 0u) ? cur_pitch : voice[v].last_chord_inc;
+        uint8_t v_midi = (arp_velocity > 127u) ? 127u : (uint8_t)arp_velocity;
+        uint8_t do_glide = glide_should_trigger(voice[v].glide_mode, set.glide_vel_thresh, v_midi);
+
+        if (do_glide && start_pitch != 0u && start_pitch != new_inc) {
+            glide_init(&voice[v].glide, start_pitch, new_inc, voice[v].env.attack_idx);
+            voice[v].inc = start_pitch;
+            if (voice[v].env.level_q16 == 0)
+                audio_reset_voice_dsp(v);
         } else {
             voice[v].glide.active = 0;
             voice[v].inc = new_inc;
-            /* Only reset DSP when starting from silence; on legato retrigger
-             * keep the phase/filter running to avoid a waveform click. */
             if (voice[v].note == NOTE_NONE)
                 audio_reset_voice_dsp(v);
         }
         voice[v].note = event->note;
-        /* Preserve the chord pitch for future glide continuity */
-        if (voice[v].glide_enabled) {
-            voice[v].last_chord_inc = cur_pitch;
-        }
+        voice[v].last_chord_inc = new_inc;
         voice[v].gate = (int32_t)(arp_velocity * 90u);
         voice[v].velocity = voice[v].gate;
         voice_lfo_note_on(&voice_lfos, (uint8_t)v);

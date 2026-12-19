@@ -119,6 +119,33 @@ int main(void)
         printf("    Inactive safety OK.\n");
     }
 
+    /* 6. Velocity trigger predicate (OFF / ALL / VEL_LOW) */
+    {
+        printf("  Testing velocity-gated glide modes...\n");
+        /* OFF never glides */
+        assert(glide_should_trigger(GLIDE_MODE_OFF, 64, 1) == 0);
+        assert(glide_should_trigger(GLIDE_MODE_OFF, 64, 64) == 0);
+        assert(glide_should_trigger(GLIDE_MODE_OFF, 64, 127) == 0);
+
+        /* ALL always glides */
+        assert(glide_should_trigger(GLIDE_MODE_ALL, 64, 1) == 1);
+        assert(glide_should_trigger(GLIDE_MODE_ALL, 64, 64) == 1);
+        assert(glide_should_trigger(GLIDE_MODE_ALL, 64, 127) == 1);
+
+        /* VEL_LOW glides on softer notes (vel <= threshold) */
+        assert(glide_should_trigger(GLIDE_MODE_VEL_LOW, 64, 1) == 1);
+        assert(glide_should_trigger(GLIDE_MODE_VEL_LOW, 64, 63) == 1);
+        assert(glide_should_trigger(GLIDE_MODE_VEL_LOW, 64, 64) == 1);
+        assert(glide_should_trigger(GLIDE_MODE_VEL_LOW, 64, 65) == 0);
+        assert(glide_should_trigger(GLIDE_MODE_VEL_LOW, 64, 127) == 0);
+
+        /* Extreme thresholds */
+        assert(glide_should_trigger(GLIDE_MODE_VEL_LOW, 1, 1) == 1);
+        assert(glide_should_trigger(GLIDE_MODE_VEL_LOW, 1, 2) == 0);
+        assert(glide_should_trigger(GLIDE_MODE_VEL_LOW, 127, 127) == 1);
+        printf("    Velocity-gated glide modes OK.\n");
+    }
+
     printf("All Glide unit tests passed!\n");
     return 0;
 }

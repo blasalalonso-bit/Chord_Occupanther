@@ -621,7 +621,10 @@ static void draw_glo_screen(uint32_t blink_on)
     }
 
     /* Subpage 4: MIDI */
-    uint32_t hash = 0xDD000000u | (uint32_t)(set.ch & 0x1Fu) | ((uint32_t)blink_on << 31);
+    uint8_t thr = set.glide_vel_thresh;
+    if (thr < 1u || thr > 127u) thr = GLIDE_DEFAULT_VEL_THRESH;
+    uint32_t hash = 0xDD000000u | (uint32_t)(set.ch & 0x1Fu) | ((uint32_t)thr << 5) |
+                    ((uint32_t)(glo_midi_sel & 1u) << 12) | ((uint32_t)blink_on << 31);
     if (glo_drawn_hash == hash)
         return;
 
@@ -633,7 +636,7 @@ static void draw_glo_screen(uint32_t blink_on)
 
     /* Parameter 0: Midi Ch at Y = 56 */
     {
-        uint16_t col0 = !blink_on ? UI_COLOR_BG : UI_COLOR_CYAN;
+        uint16_t col0 = (glo_midi_sel == 0) ? (!blink_on ? UI_COLOR_BG : UI_COLOR_CYAN) : UI_COLOR_STATIC;
         char ch_buf[8];
         if (set.ch == 0) {
             ch_buf[0] = 'a'; ch_buf[1] = 'l'; ch_buf[2] = 'l'; ch_buf[3] = 0;
@@ -645,8 +648,23 @@ static void draw_glo_screen(uint32_t blink_on)
         }
         cv_begin(220, 22, UI_COLOR_BG);
         cv_text(0, 2, &FONT_S, "Midi Ch:", UI_COLOR_STATIC);
-        cv_text(80, 2, &FONT_S, ch_buf, col0);
+        cv_text(96, 2, &FONT_S, ch_buf, col0);
         cv_blit(10, 56);
+    }
+
+    /* Parameter 1: Global Glide Velocity Threshold at Y = 88 */
+    {
+        uint16_t col1 = (glo_midi_sel == 1) ? (!blink_on ? UI_COLOR_BG : UI_COLOR_CYAN) : UI_COLOR_STATIC;
+        char thr_buf[8];
+        int pos = 0;
+        if (thr >= 100u) thr_buf[pos++] = (char)('0' + (thr / 100u));
+        if (thr >= 10u) thr_buf[pos++] = (char)('0' + ((thr / 10u) % 10u));
+        thr_buf[pos++] = (char)('0' + (thr % 10u));
+        thr_buf[pos] = 0;
+        cv_begin(220, 22, UI_COLOR_BG);
+        cv_text(0, 2, &FONT_S, "Glide Thr:", UI_COLOR_STATIC);
+        cv_text(96, 2, &FONT_S, thr_buf, col1);
+        cv_blit(10, 88);
     }
 
     draw_battery_indicator();
@@ -681,7 +699,8 @@ static void synth_capture_preset_params(int16_t params[38])
 {
     uint32_t k;
     for (k = 0; k < 4u; k++) {
-        params[0 + k] = (int16_t)((osc_wav[k] & 0x7F) | ((edit_glide[k] & 1) << 7));
+        params[0 + k] = (int16_t)((uint16_t)(osc_wav[k] & 0x7Fu) |
+                                    (((uint16_t)edit_glide[k] & 0x03u) << 7));
         params[4 + k] = (int16_t)osc_spw[k];
         params[8 + k] = (int16_t)osc_drf[k];
         params[12 + k] = (int16_t)edit_lvl[k];
@@ -749,9 +768,11 @@ static void synth_recall_preset_params(const int16_t params[38], const char *nam
 
     
     for (k = 0; k < 4u; k++) {
-        osc_wav[k] = (uint8_t)(params[0 + k] & 0x7F);
-        edit_glide[k] = (uint8_t)((params[0 + k] >> 7) & 1);
-        voice[k].glide_enabled = edit_glide[k];
+        uint16_t w0 = (uint16_t)params[0 + k];
+        osc_wav[k] = (uint8_t)(w0 & 0x7Fu);
+        edit_glide[k] = (uint8_t)((w0 >> 7) & 0x03u);
+        if (edit_glide[k] >= GLIDE_MODE_COUNT) edit_glide[k] = GLIDE_MODE_VEL_LOW;
+        voice[k].glide_mode = edit_glide[k];
         va_osc_set_type(&voice[k].osc, (int32_t)(((uint32_t)osc_wav[k] * 32767u) / 48u));
 
         osc_spw[k] = (uint8_t)(params[4 + k] > 48 ? 48 : params[4 + k] < 0 ? 0 : params[4 + k]);
@@ -822,7 +843,8 @@ static void synth_capture_patch_full(patch_preset_t *preset)
 {
     uint32_t k;
     for (k = 0; k < 4u; k++) {
-        preset->synth_parameters[0 + k] = (int16_t)((osc_wav[k] & 0x7F) | ((edit_glide[k] & 1) << 7));
+        preset->synth_parameters[0 + k] = (int16_t)((uint16_t)(osc_wav[k] & 0x7Fu) |
+                                                      (((uint16_t)edit_glide[k] & 0x03u) << 7));
         preset->synth_parameters[4 + k] = (int16_t)osc_spw[k];
         preset->synth_parameters[8 + k] = (int16_t)osc_drf[k];
         preset->synth_parameters[12 + k] = (int16_t)edit_lvl[k];
@@ -930,6 +952,7 @@ static void synth_capture_snapshot(preset_category_t cat, snapshot_preset_t *pre
             preset->params[4] = (int16_t)set.aftertouch_amt_pct;
             preset->params[5] = (int16_t)set.pitch_bend_dest;
             preset->params[6] = (int16_t)set.pitch_bend_amt_pct;
+            preset->params[7] = (int16_t)set.glide_vel_thresh;
             break;
         default:
             break;
@@ -1009,8 +1032,10 @@ static void synth_recall_snapshot(preset_category_t cat, const snapshot_preset_t
                 uint8_t rel = (uint8_t)(preset->params[4 + k] > 48 ? 48 : preset->params[4 + k] < 0 ? 0 : preset->params[4 + k]);
                 voice[k].env.release_idx = rel;
                 ar_envelope_set_release_ms(&voice[k].env, ATTACK_STEP_TABLE[rel]);
-                edit_glide[k] = (uint8_t)(preset->params[8 + k] & 1);
-                voice[k].glide_enabled = edit_glide[k];
+                uint8_t gm = (uint8_t)(preset->params[8 + k] < 0 ? 0 : preset->params[8 + k]);
+                if (gm >= GLIDE_MODE_COUNT) gm = GLIDE_MODE_VEL_LOW;
+                edit_glide[k] = gm;
+                voice[k].glide_mode = edit_glide[k];
             }
             break;
         }
@@ -1051,6 +1076,10 @@ static void synth_recall_snapshot(preset_category_t cat, const snapshot_preset_t
             set.aftertouch_amt_pct = (int8_t)(preset->params[4] > 100 ? 100 : preset->params[4] < -100 ? -100 : preset->params[4]);
             set.pitch_bend_dest = (uint8_t)(preset->params[5] > 5 ? 5 : preset->params[5] < 0 ? 0 : preset->params[5]);
             set.pitch_bend_amt_pct = (int8_t)(preset->params[6] > 100 ? 100 : preset->params[6] < -100 ? -100 : preset->params[6]);
+            if (preset->params[7] >= 1 && preset->params[7] <= 127)
+                set.glide_vel_thresh = (uint8_t)preset->params[7];
+            else
+                set.glide_vel_thresh = GLIDE_DEFAULT_VEL_THRESH;
             break;
         }
         default:
@@ -1111,8 +1140,8 @@ static void ui_reset_edit_page(void)
             voice_mixer.right_q15[i] = 23170;
             voice_mixer.pan[i] = 2;
             voice_mixer_sync_pan_to_fx(&voice_mixer, &stereo_fx, i);
-            edit_glide[i] = 0;
-            voice[i].glide_enabled = 0;
+            edit_glide[i] = GLIDE_MODE_OFF;
+            voice[i].glide_mode = GLIDE_MODE_OFF;
             voice[i].glide.active = 0;
         }
     } else {
@@ -1146,6 +1175,9 @@ static void ui_reset_env_page(void)
         ar_envelope_set_attack_index(&voice[i].env, AR_DEFAULT_ATTACK_IDX);
         ar_envelope_set_release_index(&voice[i].env, AR_DEFAULT_RELEASE_IDX);
         voice[i].env.sustain_enabled = 1;
+        edit_glide[i] = GLIDE_MODE_OFF;
+        voice[i].glide_mode = GLIDE_MODE_OFF;
+        voice[i].glide.active = 0;
     }
 }
 static void ui_reset_lfo_page(void)
@@ -1356,12 +1388,12 @@ static void ui_adjust_active_voice_param(uint8_t k, int32_t e)
             ar_envelope_set_release_ms(&voice[k].env, ATTACK_STEP_TABLE[val]);
             ui_check_macro_bind(MACRO_DEST_V1_RELEASE + k, (int16_t)val);
         } else {
-            /* Row 2: Glide toggle 0-1 */
+            /* Row 2: Glide mode 0=OFF, 1=ALL, 2=VEL */
             int32_t val = (int32_t)edit_glide[k] + e;
             if (val < 0) val = 0;
-            if (val > 1) val = 1;
+            if (val >= (int32_t)GLIDE_MODE_COUNT) val = (int32_t)GLIDE_MODE_COUNT - 1;
             edit_glide[k] = (uint8_t)val;
-            voice[k].glide_enabled = edit_glide[k];
+            voice[k].glide_mode = edit_glide[k];
         }
     } else if (ui_lfo_page) {
         if (ui_lfo_subpage == 0) {
