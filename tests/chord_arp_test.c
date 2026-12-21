@@ -33,7 +33,7 @@ int main(void)
     chord_mapper_t mapper;
     arpeggiator_t arp;
     int8_t notes[CHORD_VOICE_COUNT];
-    char name[16], note_name[5];
+    char name[24], note_name[5];
     voice_mixer_t mixer;
     va_osc_t osc;
     juno_filter_t filter;
@@ -43,11 +43,20 @@ int main(void)
     uint32_t clock_ms = 1;
     uint32_t i;
 
+    assert(sizeof(chord_mapper_t) == 148u);
     chord_mapper_factory_init(&mapper);
+    assert(chord_mapper_get(&mapper, 48, notes));
+    assert(notes[0] == 48 && notes[1] == 52 && notes[2] == 55 && notes[3] == 60);
     assert(chord_mapper_get(&mapper, 60, notes));
     assert(notes[0] == 60 && notes[1] == 64 && notes[2] == 67 && notes[3] == 72);
     assert(chord_mapper_get(&mapper, 62, notes));
     assert(notes[0] == 62 && notes[1] == 65 && notes[2] == 69 && notes[3] == 74);
+    assert(chord_mapper_get(&mapper, 84, notes));
+    assert(notes[0] == 84 && notes[1] == 88 && notes[2] == 91 && notes[3] == 96);
+    assert(chord_mapper_get(&mapper, 47, notes) == 0);
+    assert(notes[0] == 47 && notes[1] == NOTE_NONE && notes[2] == NOTE_NONE && notes[3] == NOTE_NONE);
+    assert(chord_mapper_get(&mapper, 85, notes) == 0);
+    assert(notes[0] == 85 && notes[1] == NOTE_NONE && notes[2] == NOTE_NONE && notes[3] == NOTE_NONE);
     assert(chord_mapper_get(&mapper, 20, notes) == 0);
     assert(notes[0] == 20 && notes[1] == NOTE_NONE);
     assert(!chord_mapper_get(&mapper, 128, notes));

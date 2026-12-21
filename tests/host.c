@@ -12,6 +12,7 @@
  *
  * Change SCRIPT below to try your own app. */
 #include <stdint.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -140,6 +141,18 @@ static int midi_get(uint8_t *st, uint8_t *d1, uint8_t *d2)
     return src;
 }
 static void midi_send(uint32_t st, uint32_t d1, uint32_t d2) { printf("%6u ms  MIDI out %02X %u %u\n", fm1_ms, st, d1, d2); }
+
+#ifndef SYSEX_REAL_IMPL
+char g_sysex_rx_status[24] = "READY";
+uint32_t g_sysex_activity_seq = 0u;
+uint8_t sysex_usb_connected(void) { return 1u; }
+bool sysex_trigger_export(uint8_t cmd, int16_t slot) { (void)cmd; (void)slot; return true; }
+bool sysex_trigger_export_buffer(uint8_t cmd, uint8_t arg0, const uint8_t *buf, uint32_t len)
+{
+    (void)cmd; (void)arg0; (void)buf; (void)len;
+    return true;
+}
+#endif
 
 static void app_audio(int32_t *out, uint32_t n);
 static void app_main(void);
