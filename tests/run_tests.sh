@@ -76,6 +76,15 @@ run "Voice Glide: zero bleed, cold start snap, legato portamento, note-off abort
 $CC -DDINGHY_HOST -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -o "$OUT/preset_manager_test" tests/preset_manager_test.c
 run "Preset Manager: rotational checksum, next slot scan, dual-bank 4-knob entry, and UI states" "$OUT/preset_manager_test"
 
+$CC -DDINGHY_HOST -DAPP_VER="\"test\"" -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -o "$OUT/patch_roundtrip_test" tests/patch_roundtrip_test.c firmware/src/ar_envelope.c
+run "Patch serialization round-trip: all 38 V2.0 synth params, glide/env_mod, per-voice LFO sync, FX/chorus, chord map, macros" "$OUT/patch_roundtrip_test"
+
+$CC -DDINGHY_HOST -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -o "$OUT/sysex_test" tests/sysex_test.c
+run "SysEx Protocol: bidirectional PING/LIST/GET/PUT/AUDITION/DELETE/COMMIT_FLASH and legacy DUMP" "$OUT/sysex_test"
+if command -v node >/dev/null 2>&1; then
+    run "WebApp <-> Firmware SysEx & Chord Theory Parity (Node.js)" node tests/sysex_interop_test.mjs
+fi
+
 $CC -o "$OUT/ota_test" tests/ota_test.c
 run "M-UPGRADE entry (FM-1)" "$OUT/ota_test" build/dinghy.fwsc
 head -c 60000 build/dinghy.bin > "$OUT/old_app.bin"

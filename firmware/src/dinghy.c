@@ -82,6 +82,7 @@ static void app_main(void)
     preset_manager_register_hooks(synth_capture_patch_full, synth_recall_patch_full,
                                   synth_capture_chord_preset, synth_recall_chord_preset,
                                   synth_capture_snapshot, synth_recall_snapshot);
+    preset_manager_register_sysex_hooks(sysex_silence_voices, sysex_toast, sysex_get_midi_ch);
     voice_mixer_init(&voice_mixer);
     memset(delay_line_buffer, 0, sizeof(delay_line_buffer));
     stereo_fx_init(&stereo_fx, delay_line_buffer);
@@ -572,7 +573,7 @@ static void app_main(void)
             dirty = 1;
             
             // Re-queue / preview if note is active
-            if (mapper_input_note == current_trigger && current_trigger >= 21 && current_trigger <= 108) {
+            if (mapper_input_note == current_trigger && current_trigger >= CHORD_TRIGGER_FIRST && current_trigger <= CHORD_TRIGGER_LAST) {
                 int8_t tmp_notes[CHORD_VOICE_COUNT];
                 chord_mapper_get(&chord_mapper, current_trigger, tmp_notes);
                 if (arpeggiator.mode != ARP_OFF) {

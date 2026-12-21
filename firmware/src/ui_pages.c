@@ -709,6 +709,7 @@ static void draw_toast_overlay(void)
         glo_drawn_hash = ~0u;
         home_drawn = edit_drawn = fx_drawn = env_drawn = osc_drawn = lfo_drawn = ui_menu_page_drawn = ~0u;
         batt_dirty = 1u;
+        preset_manager_invalidate();
     }
 }
 
@@ -835,12 +836,32 @@ static void draw_subpage_overlay(const ui_menu_subpage_desc_t *menu)
 }
 
 
+/* Unified collision-free V2.0 38-word synth parameter layout:
+ * params[0..3]   : (osc_wav[k] & 0x7F) | ((edit_glide[k] & 3) << 7) | ((edit_env_mod[k] & 0x3F) << 9)
+ * params[4..7]   : (osc_spw[k] & 0x3F) | ((lfo1_pv_div[k] & 0x0F) << 8) | ((lfo1_pv_trig[k] & 3) << 12) | (1 << 14)
+ * params[8..11]  : (osc_drf[k] & 0x3F) | ((lfo2_pv_div[k] & 0x0F) << 8) | ((lfo2_pv_trig[k] & 3) << 12) | (1 << 14)
+ * params[12..15] : edit_lvl[k] (0..48)
+ * params[16..19] : edit_pan[k] (0..48)
+ * params[20..23] : voice[k].env.attack_idx (0..48)
+ * params[24..27] : voice[k].env.release_idx (0..48)
+ * params[28]     : (stereo_fx.delay_ms & 0x3FF) | ((fx_delay_sync ? 1 : 0) << 10) | ((fx_delay_div & 0x0F) << 11)
+ * params[29]     : (fx_feedback_pct & 0xFF) | ((fx_flutter_amt & 0x7F) << 8)
+ * params[30]     : V1 (low byte) & V2 (high byte) of (cutoff & 0x3F) | ((hpf & 3) << 6)
+ * params[31]     : V3 (low byte) & V4 (high byte) of (cutoff & 0x3F) | ((hpf & 3) << 6)
+ * params[32]     : (fx_send_lvl[0] & 0x3F) | ((fx_send_lvl[1] & 0x3F) << 6) | ((fx_bypassed ? 1 : 0) << 12)
+ * params[33]     : (fx_send_lvl[2] & 0x3F) | ((fx_send_lvl[3] & 0x3F) << 6) | ((fx_chorus_mode & 3) << 12)
+ * params[34]     : (lfo1_shape & 7) | ((lfo1_retrigger & 1) << 3) | ((lfo2_shape & 7) << 4) | ((lfo2_retrigger & 1) << 7)
+ * params[35]     : (lfo1_rate_hz10 & 0xFF) | ((lfo2_rate_hz10 & 0xFF) << 8)
+ * params[36]     : (lfo1_delay_idx & 0xFF) | ((lfo2_delay_idx & 0xFF) << 8)
+ * params[37]     : (set.ch & 0x1F) | ((set.pitch_bend_dest & 0x07) << 13)
+ */
 static void synth_capture_preset_params(int16_t params[38])
 {
     uint32_t k;
     for (k = 0; k < 4u; k++) {
         params[0 + k] = (int16_t)((uint16_t)(osc_wav[k] & 0x7Fu) |
-                                    (((uint16_t)edit_glide[k] & 0x03u) << 7));
+                                    (((uint16_t)edit_glide[k] & 0x03u) << 7) |
+                                    (((uint16_t)edit_env_mod[k] & 0x3Fu) << 9));
         params[4 + k] = (int16_t)((uint16_t)(osc_spw[k] & 0x3Fu) |
                                     (((uint16_t)lfo1_pv_div[k] & 0x0Fu) << 8) |
                                     (((uint16_t)lfo1_pv_trig[k] & 0x03u) << 12) |
@@ -858,15 +879,24 @@ static void synth_capture_preset_params(int16_t params[38])
                            ((uint16_t)(fx_delay_sync ? 1u : 0u) << 10) |
                            (((uint16_t)fx_delay_div & 0x0Fu) << 11));
     params[29] = (int16_t)(((uint16_t)fx_feedback_pct & 0xFFu) | (((uint16_t)fx_flutter_amt & 0x7Fu) << 8));
-    params[30] = (int16_t)(((uint16_t)edit_cutoff[0] & 0x3F) | (((uint16_t)edit_hpf[0] & 0x03) << 6) |
-                          ((((uint16_t)edit_cutoff[1] & 0x3F) | (((uint16_t)edit_hpf[1] & 0x03) << 6)) << 8));
-    params[31] = (int16_t)(((uint16_t)edit_cutoff[2] & 0x3F) | (((uint16_t)edit_hpf[2] & 0x03) << 6) |
-                          ((((uint16_t)edit_cutoff[3] & 0x3F) | (((uint16_t)edit_hpf[3] & 0x03) << 6)) << 8));
-    params[32] = 0;
-    params[33] = (int16_t)(((uint16_t)fx_chorus_mode & 0x03u) << 12);
-    params[34] = 0;
-    params[35] = 0;
-    params[36] = 0;
+    params[30] = (int16_t)(((uint16_t)edit_cutoff[0] & 0x3Fu) | (((uint16_t)edit_hpf[0] & 0x03u) << 6) |
+                          ((((uint16_t)edit_cutoff[1] & 0x3Fu) | (((uint16_t)edit_hpf[1] & 0x03u) << 6)) << 8));
+    params[31] = (int16_t)(((uint16_t)edit_cutoff[2] & 0x3Fu) | (((uint16_t)edit_hpf[2] & 0x03u) << 6) |
+                          ((((uint16_t)edit_cutoff[3] & 0x3Fu) | (((uint16_t)edit_hpf[3] & 0x03u) << 6)) << 8));
+    params[32] = (int16_t)(((uint16_t)fx_send_lvl[0] & 0x3Fu) |
+                           (((uint16_t)fx_send_lvl[1] & 0x3Fu) << 6) |
+                           (((uint16_t)(fx_bypassed ? 1u : 0u)) << 12));
+    params[33] = (int16_t)(((uint16_t)fx_send_lvl[2] & 0x3Fu) |
+                           (((uint16_t)fx_send_lvl[3] & 0x3Fu) << 6) |
+                           (((uint16_t)fx_chorus_mode & 0x03u) << 12));
+    params[34] = (int16_t)(((uint16_t)lfo1_shape & 7u) |
+                           (((uint16_t)lfo1_retrigger & 1u) << 3) |
+                           (((uint16_t)lfo2_shape & 7u) << 4) |
+                           (((uint16_t)lfo2_retrigger & 1u) << 7));
+    params[35] = (int16_t)(((uint16_t)lfo1_rate_hz10 & 0xFFu) |
+                           (((uint16_t)lfo2_rate_hz10 & 0xFFu) << 8));
+    params[36] = (int16_t)(((uint16_t)lfo1_delay_idx & 0xFFu) |
+                           (((uint16_t)lfo2_delay_idx & 0xFFu) << 8));
     params[37] = (int16_t)(((uint16_t)set.ch & 0x1Fu) | (((uint16_t)set.pitch_bend_dest & 0x07u) << 13));
 }
 
@@ -909,18 +939,59 @@ static bool patch_is_modified(void)
 static void synth_recall_preset_params(const int16_t params[38], const char *name)
 {
     uint32_t k;
-    set.ch = (uint8_t)(params[37] & 0x1Fu);
-    if (set.ch > 16) set.ch = 16;
-    set.pitch_bend_dest = (uint8_t)((params[37] >> 13) & 0x07u);
-    if (set.pitch_bend_dest > 5) set.pitch_bend_dest = 5;
+    set.ch = (uint8_t)((uint16_t)params[37] & 0x1Fu);
+    if (set.ch > 16u) set.ch = 16u;
+    set.pitch_bend_dest = (uint8_t)(((uint16_t)params[37] >> 13) & 0x07u);
+    if (set.pitch_bend_dest > 5u) set.pitch_bend_dest = 5u;
 
-    
+    /* Unpack global LFO 1 & 2 shape, retrigger, rate, delay FIRST so per-voice
+     * sync/trig fields in params[4+k]/params[8+k] (bit 14 set) take precedence. */
+    uint16_t p34 = (uint16_t)params[34];
+    uint16_t p35 = (uint16_t)params[35];
+    uint16_t p36 = (uint16_t)params[36];
+    lfo1_shape = (uint8_t)(p34 & 7u);
+    if (lfo1_shape >= 5u) lfo1_shape = 1u;
+    lfo1_retrigger = (uint8_t)((p34 >> 3) & 1u);
+    lfo2_shape = (uint8_t)((p34 >> 4) & 7u);
+    if (lfo2_shape >= 5u) lfo2_shape = 1u;
+    lfo2_retrigger = (uint8_t)((p34 >> 7) & 1u);
+
+    lfo1_rate_hz10 = (uint16_t)(p35 & 0xFFu);
+    if (lfo1_rate_hz10 == 0u) lfo1_rate_hz10 = 20u;
+    if (lfo1_rate_hz10 > 250u) lfo1_rate_hz10 = 250u;
+    lfo2_rate_hz10 = (uint16_t)((p35 >> 8) & 0xFFu);
+    if (lfo2_rate_hz10 == 0u) lfo2_rate_hz10 = 40u;
+    if (lfo2_rate_hz10 > 250u) lfo2_rate_hz10 = 250u;
+
+    lfo1_delay_idx = (uint8_t)(p36 & 0xFFu);
+    if (lfo1_delay_idx > 48u) lfo1_delay_idx = 48u;
+    lfo2_delay_idx = (uint8_t)((p36 >> 8) & 0xFFu);
+    if (lfo2_delay_idx > 48u) lfo2_delay_idx = 48u;
+
+    for (k = 0; k < NV; k++) {
+        lfo1_pv_wave[k] = lfo1_shape;
+        lfo1_pv_rate[k] = lfo1_rate_hz10;
+        lfo1_pv_delay[k] = lfo1_delay_idx;
+        lfo2_pv_wave[k] = lfo2_shape;
+        lfo2_pv_rate[k] = lfo2_rate_hz10;
+        lfo2_pv_delay[k] = lfo2_delay_idx;
+        voice_lfo_set_wave(&voice_lfos, (uint8_t)k, 0, (voice_lfo_wave_t)lfo1_shape);
+        voice_lfo_set_rate(&voice_lfos, (uint8_t)k, 0, (uint32_t)lfo1_rate_hz10 * 32767u / 250u);
+        voice_lfo_set_delay(&voice_lfos, (uint8_t)k, 0, ATTACK_STEP_TABLE[lfo1_delay_idx]);
+        voice_lfo_set_wave(&voice_lfos, (uint8_t)k, 1, (voice_lfo_wave_t)lfo2_shape);
+        voice_lfo_set_rate(&voice_lfos, (uint8_t)k, 1, (uint32_t)lfo2_rate_hz10 * 32767u / 250u);
+        voice_lfo_set_delay(&voice_lfos, (uint8_t)k, 1, ATTACK_STEP_TABLE[lfo2_delay_idx]);
+    }
+
     for (k = 0; k < 4u; k++) {
         uint16_t w0 = (uint16_t)params[0 + k];
         osc_wav[k] = (uint8_t)(w0 & 0x7Fu);
+        if (osc_wav[k] > 48u) osc_wav[k] = 48u;
         edit_glide[k] = (uint8_t)((w0 >> 7) & 0x03u);
         if (edit_glide[k] >= GLIDE_MODE_COUNT) edit_glide[k] = GLIDE_MODE_VEL_LOW;
         voice[k].glide_mode = edit_glide[k];
+        edit_env_mod[k] = (uint8_t)((w0 >> 9) & 0x3Fu);
+        if (edit_env_mod[k] > 48u) edit_env_mod[k] = 48u;
         va_osc_set_type(&voice[k].osc, (int32_t)(((uint32_t)osc_wav[k] * 32767u) / 48u));
 
         uint16_t w4 = (uint16_t)params[4 + k];
@@ -930,11 +1001,13 @@ static void synth_recall_preset_params(const int16_t params[38], const char *nam
             osc_spw[k] = spw;
             lfo1_pv_div[k] = (uint8_t)((w4 >> 8) & 0x0Fu);
             lfo1_pv_trig[k] = (uint8_t)((w4 >> 12) & 0x03u);
-            voice_lfo_set_sync_div(&voice_lfos, (uint8_t)k, 0, lfo1_pv_div[k]);
-            voice_lfo_set_retrigger(&voice_lfos, (uint8_t)k, 0, lfo1_pv_trig[k]);
         } else {
             osc_spw[k] = (uint8_t)(params[4 + k] > 48 ? 48 : params[4 + k] < 0 ? 0 : params[4 + k]);
+            lfo1_pv_div[k] = CLOCK_DIV_1_4;
+            lfo1_pv_trig[k] = lfo1_retrigger;
         }
+        voice_lfo_set_sync_div(&voice_lfos, (uint8_t)k, 0, lfo1_pv_div[k]);
+        voice_lfo_set_retrigger(&voice_lfos, (uint8_t)k, 0, lfo1_pv_trig[k]);
         va_osc_set_pwm_sub(&voice[k].osc, (uint32_t)osc_spw[k] * 32767u / 48u);
 
         uint16_t w8 = (uint16_t)params[8 + k];
@@ -944,11 +1017,13 @@ static void synth_recall_preset_params(const int16_t params[38], const char *nam
             osc_drf[k] = drf;
             lfo2_pv_div[k] = (uint8_t)((w8 >> 8) & 0x0Fu);
             lfo2_pv_trig[k] = (uint8_t)((w8 >> 12) & 0x03u);
-            voice_lfo_set_sync_div(&voice_lfos, (uint8_t)k, 1, lfo2_pv_div[k]);
-            voice_lfo_set_retrigger(&voice_lfos, (uint8_t)k, 1, lfo2_pv_trig[k]);
         } else {
             osc_drf[k] = (uint8_t)(params[8 + k] > 48 ? 48 : params[8 + k] < 0 ? 0 : params[8 + k]);
+            lfo2_pv_div[k] = CLOCK_DIV_1_4;
+            lfo2_pv_trig[k] = lfo2_retrigger;
         }
+        voice_lfo_set_sync_div(&voice_lfos, (uint8_t)k, 1, lfo2_pv_div[k]);
+        voice_lfo_set_retrigger(&voice_lfos, (uint8_t)k, 1, lfo2_pv_trig[k]);
         va_osc_set_drift(&voice[k].osc, (uint32_t)osc_drf[k] * 32767u / 48u);
 
         edit_lvl[k] = (uint8_t)(params[12 + k] > 48 ? 48 : params[12 + k] < 0 ? 0 : params[12 + k]);
@@ -972,10 +1047,10 @@ static void synth_recall_preset_params(const int16_t params[38], const char *nam
         uint16_t p30 = (uint16_t)params[30];
         uint16_t p31 = (uint16_t)params[31];
         uint8_t cut = 48, hpf = 0;
-        if (k == 0) { cut = p30 & 0x3F; hpf = (p30 >> 6) & 0x03; }
-        else if (k == 1) { cut = (p30 >> 8) & 0x3F; hpf = (p30 >> 14) & 0x03; }
-        else if (k == 2) { cut = p31 & 0x3F; hpf = (p31 >> 6) & 0x03; }
-        else if (k == 3) { cut = (p31 >> 8) & 0x3F; hpf = (p31 >> 14) & 0x03; }
+        if (k == 0) { cut = p30 & 0x3Fu; hpf = (p30 >> 6) & 0x03u; }
+        else if (k == 1) { cut = (p30 >> 8) & 0x3Fu; hpf = (p30 >> 14) & 0x03u; }
+        else if (k == 2) { cut = p31 & 0x3Fu; hpf = (p31 >> 6) & 0x03u; }
+        else if (k == 3) { cut = (p31 >> 8) & 0x3Fu; hpf = (p31 >> 14) & 0x03u; }
         if (cut >= JUNO_CUTOFF_STEPS) cut = JUNO_CUTOFF_STEPS - 1;
         if (hpf >= JUNO_HPF_MODES) hpf = JUNO_HPF_MODES - 1;
         edit_cutoff[k] = cut;
@@ -1006,17 +1081,29 @@ static void synth_recall_preset_params(const int16_t params[38], const char *nam
         stereo_fx_set_sync_div(&stereo_fx, fx_delay_div);
     }
 
-    uint8_t chm = (uint8_t)(((uint16_t)params[33] >> 12) & 0x03u);
+    uint16_t p32 = (uint16_t)params[32];
+    uint16_t p33 = (uint16_t)params[33];
+    fx_send_lvl[0] = (uint8_t)(p32 & 0x3Fu);
+    fx_send_lvl[1] = (uint8_t)((p32 >> 6) & 0x3Fu);
+    fx_bypassed = (uint8_t)((p32 >> 12) & 1u);
+    fx_send_lvl[2] = (uint8_t)(p33 & 0x3Fu);
+    fx_send_lvl[3] = (uint8_t)((p33 >> 6) & 0x3Fu);
+    for (k = 0; k < 4u; k++) {
+        if (fx_send_lvl[k] > 48u) fx_send_lvl[k] = 48u;
+        stereo_fx_set_send_step(&stereo_fx, k, fx_send_lvl[k]);
+    }
+
+    uint8_t chm = (uint8_t)((p33 >> 12) & 0x03u);
     fx_chorus_mode = chm;
     juno_chorus_set_mode(&stereo_fx.chorus, fx_chorus_mode);
 
-    uint8_t fbp = (uint8_t)(params[29] & 0xFFu);
-    if (fbp > 99) fbp = 99;
+    uint8_t fbp = (uint8_t)((uint16_t)params[29] & 0xFFu);
+    if (fbp > 99u) fbp = 99u;
     fx_feedback_pct = fbp;
     stereo_fx_set_feedback(&stereo_fx, (uint32_t)fbp * 127u / 99u);
 
     uint8_t flt = (uint8_t)(((uint16_t)params[29] >> 8) & 0x7Fu);
-    if (flt > 127) flt = 127;
+    if (flt > 127u) flt = 127u;
     fx_flutter_amt = flt;
     stereo_fx_set_flutter(&stereo_fx, flt);
 
@@ -1028,46 +1115,15 @@ static void synth_recall_preset_params(const int16_t params[38], const char *nam
         }
         current_patch_name[i] = '\0';
     }
+    home_drawn = edit_drawn = fx_drawn = env_drawn = osc_drawn = lfo_drawn = ~0u;
 }
 
 
 static void synth_capture_patch_full(patch_preset_t *preset)
 {
-    uint32_t k;
-    for (k = 0; k < 4u; k++) {
-        preset->synth_parameters[0 + k] = (int16_t)((uint16_t)(osc_wav[k] & 0x7Fu) |
-                                                      (((uint16_t)edit_glide[k] & 0x03u) << 7));
-        preset->synth_parameters[4 + k] = (int16_t)((uint16_t)(osc_spw[k] & 0x3Fu) |
-                                                      (((uint16_t)lfo1_pv_div[k] & 0x0Fu) << 8) |
-                                                      (((uint16_t)lfo1_pv_trig[k] & 0x03u) << 12) |
-                                                      (1u << 14));
-        preset->synth_parameters[8 + k] = (int16_t)((uint16_t)(osc_drf[k] & 0x3Fu) |
-                                                      (((uint16_t)lfo2_pv_div[k] & 0x0Fu) << 8) |
-                                                      (((uint16_t)lfo2_pv_trig[k] & 0x03u) << 12) |
-                                                      (1u << 14));
-        preset->synth_parameters[12 + k] = (int16_t)edit_lvl[k];
-        preset->synth_parameters[16 + k] = (int16_t)edit_pan[k];
-        preset->synth_parameters[20 + k] = (int16_t)voice[k].env.attack_idx;
-        preset->synth_parameters[24 + k] = (int16_t)voice[k].env.release_idx;
-    }
-    preset->synth_parameters[26] = 0;
-    preset->synth_parameters[27] = (int16_t)(((uint16_t)set.ch & 0x1Fu) | (((uint16_t)set.pitch_bend_dest & 0x07u) << 13));
-    preset->synth_parameters[28] = (int16_t)((uint16_t)(stereo_fx.delay_ms & 0x3FFu) |
-                                             ((uint16_t)(fx_delay_sync ? 1u : 0u) << 10) |
-                                             (((uint16_t)fx_delay_div & 0x0Fu) << 11));
-    preset->synth_parameters[29] = (int16_t)(((uint16_t)fx_feedback_pct & 0xFFu) | (((uint16_t)fx_flutter_amt & 0x7Fu) << 8));
-    preset->synth_parameters[30] = (int16_t)(((uint16_t)edit_cutoff[0] & 0x3F) | (((uint16_t)edit_hpf[0] & 0x03) << 6) |
-                                            ((((uint16_t)edit_cutoff[1] & 0x3F) | (((uint16_t)edit_hpf[1] & 0x03) << 6)) << 8));
-    preset->synth_parameters[31] = (int16_t)(((uint16_t)edit_cutoff[2] & 0x3F) | (((uint16_t)edit_hpf[2] & 0x03) << 6) |
-                                            ((((uint16_t)edit_cutoff[3] & 0x3F) | (((uint16_t)edit_hpf[3] & 0x03) << 6)) << 8));
-    preset->synth_parameters[32] = (int16_t)(((uint16_t)fx_send_lvl[0] & 0x3F) | (((uint16_t)fx_send_lvl[1] & 0x3F) << 6) |
-                                            (((uint16_t)(fx_bypassed ? 1 : 0)) << 12));
-    preset->synth_parameters[33] = (int16_t)(((uint16_t)fx_send_lvl[2] & 0x3F) | (((uint16_t)fx_send_lvl[3] & 0x3F) << 6) |
-                                            (((uint16_t)fx_chorus_mode & 0x03u) << 12));
-    preset->synth_parameters[37] = (int16_t)(((uint16_t)lfo1_delay_idx & 0xFF) | (((uint16_t)lfo2_delay_idx & 0xFF) << 8));
-    preset->synth_parameters[34] = (int16_t)(((uint16_t)lfo1_shape & 7) | (((uint16_t)lfo1_retrigger & 1) << 3) |
-                                            (((uint16_t)lfo2_shape & 7) << 4) | (((uint16_t)lfo2_retrigger & 1) << 7));
-    preset->synth_parameters[35] = (int16_t)(((uint16_t)(lfo1_rate_hz10 & 0xFF)) | (((uint16_t)(lfo2_rate_hz10 & 0xFF)) << 8));
+    int16_t params[38];
+    synth_capture_preset_params(params);
+    memcpy(preset->synth_parameters, params, sizeof(params));
     memcpy(&preset->chord_map, &chord_mapper, sizeof(chord_mapper_t));
     memcpy(&preset->macros, &macro_sys, sizeof(macro_system_t));
     patch_capture_ref();   /* preset just written to flash: it is now the clean baseline */
@@ -1075,10 +1131,13 @@ static void synth_capture_patch_full(patch_preset_t *preset)
 
 static void synth_recall_patch_full(const patch_preset_t *preset)
 {
-    synth_recall_preset_params(preset->synth_parameters, preset->name);
+    int16_t params[38];
+    memcpy(params, preset->synth_parameters, sizeof(params));
+    synth_recall_preset_params(params, preset->name);
     memcpy(&chord_mapper, &preset->chord_map, sizeof(chord_mapper_t));
     memcpy(&macro_sys, &preset->macros, sizeof(macro_system_t));
     patch_capture_ref();   /* preset loaded from flash: it is now the clean baseline */
+    home_drawn = ~0u;
 }
 
 static void synth_capture_chord_preset(chord_preset_t *preset)
@@ -1089,6 +1148,49 @@ static void synth_capture_chord_preset(chord_preset_t *preset)
 static void synth_recall_chord_preset(const chord_preset_t *preset)
 {
     memcpy(&chord_mapper, &preset->chord_map, sizeof(chord_mapper_t));
+    home_drawn = ~0u;
+}
+
+static void sysex_silence_voices(void)
+{
+    uint32_t k;
+    int32_t tw, pw, px;
+    const char *msg = "SYSEX SAVING...";
+    stop(current_trigger);
+    fading_chord = 0;
+    for (k = 0; k < NV; k++) {
+        voice[k].pending_gate = 0;
+        voice[k].pending_note = NOTE_NONE;
+        voice[k].gate = 0;
+        voice[k].amp = 0;
+        fading_amp[k] = 0;
+    }
+    chord_generation++;
+    audio_generation = chord_generation;
+    tw = text_w(&FONT_S, msg);
+    pw = tw + 28;
+    if (pw > 224) pw = 224;
+    if (pw < 80) pw = 80;
+    px = (240 - pw) / 2;
+    cv_begin(240, 34, UI_BG);
+    cv_round_rect(px, 0, pw, 32, 6, UI_CARD);
+    cv_rect_outline(px, 0, pw, 32, UI_ACCENT);
+    cv_text(px + (pw - tw) / 2, 8, &FONT_S, msg, UI_ACCENT);
+    cv_blit(0, 104);
+    lcd_sync();
+}
+
+static void sysex_toast(const char *msg, uint8_t is_err)
+{
+    toast_type = is_err ? 2u : 1u;
+    toast_font = &FONT_S;
+    toast_duration_ms = 1600u;
+    show_toast(msg);
+}
+
+static uint8_t sysex_get_midi_ch(void)
+{
+    return set.ch;
 }
 
 static void synth_capture_snapshot(preset_category_t cat, snapshot_preset_t *preset)

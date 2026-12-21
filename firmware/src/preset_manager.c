@@ -12,15 +12,21 @@ void *memcpy(void *d, const void *s, unsigned n);
 
 /* Global preset memory buffers */
 
-/* One flash slot holds 16 patch presets (16 x 552 B = 8832 B <= SLOT_MAX 16372 B).
- * All 64 patches occupy flash slots 0..3; the chord bank occupies flash slot 4
- * (freeing slots 5..7 for future expansion). Previously patches occupied slots 0..7
- * and collided with the chord bank in slot 1. */
+/* One flash slot holds 16 patch presets (16 x 348 B = 5568 B <= SLOT_MAX 16372 B).
+ * All 64 patches occupy flash slots 0..3; 32 chord presets occupy flash slot 4
+ * (32 x 176 B = 5632 B <= SLOT_MAX 16372 B), freeing slots 5..7 for future expansion. */
 #define PRESETS_PER_SLOT  16u
 #define PATCH_SLOT_COUNT  (TOTAL_PATCH_PRESETS / PRESETS_PER_SLOT)
 #define PATCH_SLOT_OF(preset) ((uint32_t)(preset) / PRESETS_PER_SLOT)
 #define CHORD_FLASH_SLOT  4u
 
+#define DIRTY_BIT_CHORD   (1u << 4)
+#define DIRTY_BIT_SNAP    (1u << 5)
+
+_Static_assert(sizeof(chord_mapper_t) == 148u, "chord_mapper_t must be 148 B (37 x 4)");
+_Static_assert(sizeof(patch_preset_t) == 348u, "patch_preset_t must be 348 B");
+_Static_assert(sizeof(chord_preset_t) == 176u, "chord_preset_t must be 176 B");
+_Static_assert(sizeof(snapshot_preset_t) == 56u, "snapshot_preset_t must be 56 B");
 _Static_assert((TOTAL_PATCH_PRESETS % PRESETS_PER_SLOT) == 0u,
                "patch bank must divide evenly into flash slots");
 _Static_assert(PATCH_SLOT_COUNT <= CHORD_FLASH_SLOT && CHORD_FLASH_SLOT < NSLOT,
@@ -53,14 +59,20 @@ static uint32_t g_last_drawn_hash = ~0u;
 
 /* SysEx Dump UI state */
 static uint8_t g_sysex_mode = 0;      /* 0=EXPORT, 1=IMPORT */
-static uint8_t g_sysex_bank = 0;      /* 0=PATCH, 1=CHORD */
+static uint8_t g_sysex_bank = 0;      /* 0=PATCH, 1=CHORD, 2..7=EDIT/FX/OSC/ENV/LFO/GLOBAL */
 static int16_t g_sysex_slot = -1;     /* -1=ACTIVE, 0..N-1=slot index */
-static uint8_t g_sysex_param_sel = 0; /* 0=Slot, 1=Bank, 2=Mode (focused param) */
+static uint8_t g_sysex_param_sel = 0; /* 0=Mode, 1=Bank, 2=Slot (focused param) */
 static bool g_sysex_rx_staged = false;
-static bool g_sysex_rx_is_patch = true;
+static uint8_t g_sysex_rx_bank = 0;   /* 0=PATCH, 1=CHORD, 2..7=snapshot bank */
 static bool g_sysex_executed = false;   /* true after BTN_OCT_UP execution, shown in status */
-static patch_preset_t g_sysex_staged_patch;
-static chord_preset_t g_sysex_staged_chord;
+static bool g_sysex_exec_failed = false;
+static uint8_t g_sysex_dirty_flash_mask = 0; /* bits 0..3: patch slots, bit 4: chord slot 4, bit 5: blob 0 */
+static patch_preset_t g_sysex_staged_patch PRESET_POOL_ATTR;
+static chord_preset_t g_sysex_staged_chord PRESET_POOL_ATTR;
+static snapshot_preset_t g_sysex_staged_snap PRESET_POOL_ATTR;
+static patch_preset_t g_sysex_work_patch PRESET_POOL_ATTR;
+static chord_preset_t g_sysex_work_chord PRESET_POOL_ATTR;
+static snapshot_preset_t g_sysex_work_snap PRESET_POOL_ATTR;
 
 /* Working name buffer for editing */
 static char g_edit_name[PRESET_NAME_LEN + 1];
@@ -74,10 +86,15 @@ static chord_capture_fn_t g_chord_capture_fn = NULL;
 static chord_recall_fn_t g_chord_recall_fn = NULL;
 static snapshot_capture_fn_t g_snapshot_capture_fn = NULL;
 static snapshot_recall_fn_t g_snapshot_recall_fn = NULL;
+static sysex_silence_fn_t g_sysex_silence_fn = NULL;
+static sysex_toast_fn_t g_sysex_toast_fn = NULL;
+static sysex_midi_ch_fn_t g_sysex_midi_ch_fn = NULL;
 
 /* Knob-specific Character Sets */
 static void preset_init_default(patch_preset_t *preset, bool mark_used);
 static bool validate_patch_preset(const patch_preset_t *p);
+static bool validate_chord_map_notes(const chord_mapper_t *cm);
+static bool validate_chord_preset(const chord_preset_t *c);
 /* Knob 1: Uppercase alphabet */
 static const char CHARSET_UPPER[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 #define CHARSET_UPPER_LEN 26u
@@ -199,8 +216,10 @@ int16_t find_next_available_slot(int16_t current_slot)
 static int save_patch_slot(uint32_t slot)
 {
     if (slot >= PATCH_SLOT_COUNT) return -1;
-    return slot_save(slot, &g_patch_bank[slot * PRESETS_PER_SLOT],
-                     (uint32_t)(PRESETS_PER_SLOT * sizeof(patch_preset_t)));
+    int rc = slot_save(slot, &g_patch_bank[slot * PRESETS_PER_SLOT],
+                       (uint32_t)(PRESETS_PER_SLOT * sizeof(patch_preset_t)));
+    if (rc == 0) g_sysex_dirty_flash_mask &= (uint8_t)~(1u << slot);
+    return rc;
 }
 
 /* Commit preset to flash storage */
@@ -257,11 +276,14 @@ void execute_category_save(preset_category_t cat, int16_t target_slot, const cha
 
         if (g_chord_capture_fn) {
             g_chord_capture_fn(p);
+        } else if (!validate_chord_map_notes(&p->chord_map)) {
+            chord_mapper_factory_init(&p->chord_map);
         }
         p->checksum = calculate_preset_checksum(p, (uint32_t)sizeof(chord_preset_t));
 
         if (slot_save(CHORD_FLASH_SLOT, g_chord_bank, (uint32_t)sizeof(g_chord_bank)) != 0)
             return;
+        g_sysex_dirty_flash_mask &= (uint8_t)~DIRTY_BIT_CHORD;
     } else {
         int m = get_module_index(cat);
         snapshot_preset_t *p = &g_snapshot_bank[m][target_slot];
@@ -287,6 +309,7 @@ void execute_category_save(preset_category_t cat, int16_t target_slot, const cha
 
         if (blob_save(0, g_snapshot_bank, (uint32_t)sizeof(g_snapshot_bank)) != 0)
             return;
+        g_sysex_dirty_flash_mask &= (uint8_t)~DIRTY_BIT_SNAP;
     }
 
     g_saved_flash_ms = fm1_ms;
@@ -318,8 +341,7 @@ bool execute_category_load(preset_category_t cat, int16_t target_slot)
         return true;
     } else if (cat == PRESET_CAT_CHORD) {
         const chord_preset_t *p = &g_chord_bank[target_slot];
-        if (!(p->flags & PRESET_FLAG_USED)) return false;
-        if (p->checksum != calculate_preset_checksum(p, (uint32_t)sizeof(chord_preset_t))) return false;
+        if (!validate_chord_preset(p)) return false;
 
         if (g_chord_recall_fn) {
             g_chord_recall_fn(p);
@@ -343,12 +365,126 @@ bool execute_preset_load(int16_t target_slot)
     return execute_category_load(g_category, target_slot);
 }
 
-/* --- Sysex import/export --- */
+/* --- Sysex import/export & bidirectional bank management --- */
+
+static void sanitize_preset_name(char name[PRESET_NAME_LEN + 1])
+{
+    for (uint32_t i = 0; i < PRESET_NAME_LEN; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (c == 0u) {
+            for (; i < PRESET_NAME_LEN; i++) name[i] = ' ';
+            break;
+        }
+        if (c < 32u || c > 126u) name[i] = ' ';
+    }
+    name[PRESET_NAME_LEN] = '\0';
+}
+
+static bool validate_chord_map_notes(const chord_mapper_t *cm)
+{
+    for (uint32_t t = 0; t < CHORD_TRIGGER_COUNT; t++) {
+        for (uint32_t v = 0; v < CHORD_VOICE_COUNT; v++) {
+            int8_t n = cm->voice_notes[t][v];
+            if (n != NOTE_NONE && (n < 21 || n > 108)) return false;
+        }
+    }
+    return true;
+}
+
+static bool validate_chord_preset(const chord_preset_t *c)
+{
+    if (!(c->flags & PRESET_FLAG_USED)) return false;
+    if (c->version != PRESET_SCHEMA_VERSION) return false;
+    if (c->checksum != calculate_preset_checksum(c, (uint32_t)sizeof(chord_preset_t))) return false;
+    if (c->name[PRESET_NAME_LEN] != '\0') return false;
+    if (!validate_chord_map_notes(&c->chord_map)) return false;
+    return true;
+}
+
+static bool validate_snapshot_preset(const snapshot_preset_t *s, uint8_t expected_mod)
+{
+    if (!(s->flags & PRESET_FLAG_USED)) return false;
+    if (s->module_id != (uint8_t)(PRESET_CAT_EDIT + expected_mod)) return false;
+    if (s->checksum != calculate_preset_checksum(s, (uint32_t)sizeof(snapshot_preset_t))) return false;
+    if (s->name[PRESET_NAME_LEN] != '\0') return false;
+    return true;
+}
+
+static void chord_preset_init_default(chord_preset_t *c, bool mark_used)
+{
+    memset(c, 0, sizeof(*c));
+    memcpy(c->name, "INIT CHORDS     ", PRESET_NAME_LEN);
+    c->name[PRESET_NAME_LEN] = '\0';
+    c->version = PRESET_SCHEMA_VERSION;
+    c->flags = mark_used ? PRESET_FLAG_USED : 0u;
+    chord_mapper_factory_init(&c->chord_map);
+    c->checksum = calculate_preset_checksum(c, (uint32_t)sizeof(chord_preset_t));
+}
+
+void preset_sysex_notify_activity(const char *status_msg, bool trigger_toast, bool is_err)
+{
+    if (status_msg) {
+        uint32_t i = 0;
+        while (status_msg[i] != '\0' && i < sizeof(g_sysex_rx_status) - 1u) {
+            g_sysex_rx_status[i] = status_msg[i];
+            i++;
+        }
+        g_sysex_rx_status[i] = '\0';
+    }
+    g_sysex_activity_seq++;
+    if (trigger_toast && g_sysex_toast_fn && g_ui_state != UI_STATE_SYSEX_DUMP && status_msg) {
+        g_sysex_toast_fn(status_msg, is_err ? 1u : 0u);
+    }
+}
+
+uint8_t preset_sysex_get_midi_ch(void)
+{
+    return g_sysex_midi_ch_fn ? g_sysex_midi_ch_fn() : 0u;
+}
+
+uint8_t preset_sysex_get_dirty_mask(void)
+{
+    return g_sysex_dirty_flash_mask;
+}
+
+/* Directory pages (16 entries x 17 B = 272 B):
+ *   pages 0..3: patches 0..63
+ *   pages 4..5: chords  0..31
+ *   pages 6..8: snapshots (6 modules x 8 slots = 48 entries, linear m*8 + s)
+ */
+void preset_sysex_get_dir_page(uint8_t page, uint8_t out_entries[16 * 17])
+{
+    memset(out_entries, 0, 16u * 17u);
+    for (uint32_t i = 0; i < 16u; i++) {
+        uint8_t *dst = &out_entries[i * 17u];
+        if (page < 4u) {
+            uint32_t idx = (uint32_t)page * 16u + i;
+            if (idx < TOTAL_PATCH_PRESETS) {
+                dst[0] = g_patch_bank[idx].flags & PRESET_FLAG_USED;
+                if (dst[0]) memcpy(dst + 1, g_patch_bank[idx].name, PRESET_NAME_LEN);
+            }
+        } else if (page < 6u) {
+            uint32_t idx = (uint32_t)(page - 4u) * 16u + i;
+            if (idx < TOTAL_CHORD_PRESETS) {
+                dst[0] = g_chord_bank[idx].flags & PRESET_FLAG_USED;
+                if (dst[0]) memcpy(dst + 1, g_chord_bank[idx].name, PRESET_NAME_LEN);
+            }
+        } else if (page < 9u) {
+            uint32_t lin = (uint32_t)(page - 6u) * 16u + i;
+            uint32_t mod = lin / TOTAL_SNAPSHOT_PRESETS;
+            uint32_t slt = lin % TOTAL_SNAPSHOT_PRESETS;
+            if (mod < TOTAL_MODULES) {
+                dst[0] = g_snapshot_bank[mod][slt].flags & PRESET_FLAG_USED;
+                if (dst[0]) memcpy(dst + 1, g_snapshot_bank[mod][slt].name, PRESET_NAME_LEN);
+            }
+        }
+    }
+}
 
 /* Export: copy a preset from the bank into the caller's buffer */
 bool preset_sysex_export_patch(int16_t slot, patch_preset_t *out_patch)
 {
-    if (slot < 0 || slot >= TOTAL_PATCH_PRESETS) return false;
+    if (slot < 0 || slot >= TOTAL_PATCH_PRESETS || !out_patch) return false;
     if (!(g_patch_bank[slot].flags & PRESET_FLAG_USED)) return false;
     if (g_patch_bank[slot].checksum != calculate_preset_checksum(&g_patch_bank[slot], (uint32_t)sizeof(patch_preset_t))) return false;
     memcpy(out_patch, &g_patch_bank[slot], sizeof(patch_preset_t));
@@ -358,9 +494,10 @@ bool preset_sysex_export_patch(int16_t slot, patch_preset_t *out_patch)
 /* Import: store a received patch into the bank slot and persist to flash */
 void preset_sysex_import_patch(int16_t slot, const patch_preset_t *in_patch)
 {
-    if (slot < 0 || slot >= TOTAL_PATCH_PRESETS) return;
-    if (!in_patch) return;
+    if (slot < 0 || slot >= TOTAL_PATCH_PRESETS || !in_patch) return;
     memcpy(&g_patch_bank[slot], in_patch, sizeof(patch_preset_t));
+    sanitize_preset_name(g_patch_bank[slot].name);
+    g_patch_bank[slot].version = PRESET_SCHEMA_VERSION;
     g_patch_bank[slot].flags = PRESET_FLAG_USED;
     g_patch_bank[slot].checksum = calculate_preset_checksum(&g_patch_bank[slot], (uint32_t)sizeof(patch_preset_t));
     save_patch_slot(PATCH_SLOT_OF(slot));
@@ -371,7 +508,7 @@ void preset_sysex_import_patch(int16_t slot, const patch_preset_t *in_patch)
 /* Export: copy a chord preset from the bank into the caller's buffer */
 bool preset_sysex_export_chord(int16_t slot, chord_preset_t *out_chord)
 {
-    if (slot < 0 || slot >= TOTAL_CHORD_PRESETS) return false;
+    if (slot < 0 || slot >= TOTAL_CHORD_PRESETS || !out_chord) return false;
     if (!(g_chord_bank[slot].flags & PRESET_FLAG_USED)) return false;
     if (g_chord_bank[slot].checksum != calculate_preset_checksum(&g_chord_bank[slot], (uint32_t)sizeof(chord_preset_t))) return false;
     memcpy(out_chord, &g_chord_bank[slot], sizeof(chord_preset_t));
@@ -381,27 +518,203 @@ bool preset_sysex_export_chord(int16_t slot, chord_preset_t *out_chord)
 /* Import: store a received chord preset into the bank slot and persist to flash */
 void preset_sysex_import_chord(int16_t slot, const chord_preset_t *in_chord)
 {
-    if (slot < 0 || slot >= TOTAL_CHORD_PRESETS) return;
-    if (!in_chord) return;
+    if (slot < 0 || slot >= TOTAL_CHORD_PRESETS || !in_chord) return;
     memcpy(&g_chord_bank[slot], in_chord, sizeof(chord_preset_t));
+    sanitize_preset_name(g_chord_bank[slot].name);
+    g_chord_bank[slot].version = PRESET_SCHEMA_VERSION;
     g_chord_bank[slot].flags = PRESET_FLAG_USED;
     g_chord_bank[slot].checksum = calculate_preset_checksum(&g_chord_bank[slot], (uint32_t)sizeof(chord_preset_t));
     if (slot_save(CHORD_FLASH_SLOT, g_chord_bank, (uint32_t)sizeof(g_chord_bank)) != 0) return;
+    g_sysex_dirty_flash_mask &= (uint8_t)~DIRTY_BIT_CHORD;
     g_saved_flash_ms = fm1_ms;
     g_last_drawn_hash = ~0u;
+}
+
+bool preset_sysex_export_snapshot(uint8_t mod, int16_t slot, snapshot_preset_t *out_snap)
+{
+    if (mod >= TOTAL_MODULES || slot < 0 || slot >= TOTAL_SNAPSHOT_PRESETS || !out_snap) return false;
+    if (!(g_snapshot_bank[mod][slot].flags & PRESET_FLAG_USED)) return false;
+    if (g_snapshot_bank[mod][slot].checksum != calculate_preset_checksum(&g_snapshot_bank[mod][slot], (uint32_t)sizeof(snapshot_preset_t))) return false;
+    memcpy(out_snap, &g_snapshot_bank[mod][slot], sizeof(snapshot_preset_t));
+    return true;
+}
+
+static void preset_sysex_import_snapshot(uint8_t mod, int16_t slot, const snapshot_preset_t *in_snap)
+{
+    if (mod >= TOTAL_MODULES || slot < 0 || slot >= TOTAL_SNAPSHOT_PRESETS || !in_snap) return;
+    memcpy(&g_snapshot_bank[mod][slot], in_snap, sizeof(snapshot_preset_t));
+    sanitize_preset_name(g_snapshot_bank[mod][slot].name);
+    g_snapshot_bank[mod][slot].module_id = (uint8_t)(PRESET_CAT_EDIT + mod);
+    g_snapshot_bank[mod][slot].flags = PRESET_FLAG_USED;
+    g_snapshot_bank[mod][slot].checksum = calculate_preset_checksum(&g_snapshot_bank[mod][slot], (uint32_t)sizeof(snapshot_preset_t));
+    if (blob_save(0, g_snapshot_bank, (uint32_t)sizeof(g_snapshot_bank)) != 0) return;
+    g_sysex_dirty_flash_mask &= (uint8_t)~DIRTY_BIT_SNAP;
+    g_saved_flash_ms = fm1_ms;
+    g_last_drawn_hash = ~0u;
+}
+
+/* RAM-only staging / live audition handlers for bidirectional WebMIDI sync */
+uint8_t preset_sysex_put_patch_ram(int16_t slot, const patch_preset_t *in_patch)
+{
+    if (!in_patch) return SYSEX_ERR_BAD_LEN;
+    if (in_patch->version != PRESET_SCHEMA_VERSION) return SYSEX_ERR_BAD_SCHEMA;
+    if (in_patch->checksum != calculate_preset_checksum(in_patch, (uint32_t)sizeof(patch_preset_t)))
+        return SYSEX_ERR_BAD_CHECKSUM;
+    if (!validate_patch_preset(in_patch)) return SYSEX_ERR_BAD_SCHEMA;
+
+    memcpy(&g_sysex_work_patch, in_patch, sizeof(g_sysex_work_patch));
+    sanitize_preset_name(g_sysex_work_patch.name);
+    g_sysex_work_patch.flags = PRESET_FLAG_USED;
+    g_sysex_work_patch.checksum = calculate_preset_checksum(&g_sysex_work_patch, (uint32_t)sizeof(g_sysex_work_patch));
+
+    if (slot < 0) {
+        if (g_patch_recall_fn) g_patch_recall_fn(&g_sysex_work_patch);
+        preset_sysex_notify_activity("WEBAPP: AUDITION", false, false);
+        return SYSEX_OK;
+    }
+    if (slot >= TOTAL_PATCH_PRESETS) return SYSEX_ERR_BAD_SLOT;
+    memcpy(&g_patch_bank[slot], &g_sysex_work_patch, sizeof(g_sysex_work_patch));
+    g_sysex_dirty_flash_mask |= (uint8_t)(1u << PATCH_SLOT_OF(slot));
+    preset_sysex_notify_activity("WEBAPP: PATCH STAGED", false, false);
+    return SYSEX_OK;
+}
+
+uint8_t preset_sysex_put_chord_ram(int16_t slot, const chord_preset_t *in_chord)
+{
+    if (!in_chord) return SYSEX_ERR_BAD_LEN;
+    if (in_chord->version != PRESET_SCHEMA_VERSION) return SYSEX_ERR_BAD_SCHEMA;
+    if (in_chord->checksum != calculate_preset_checksum(in_chord, (uint32_t)sizeof(chord_preset_t)))
+        return SYSEX_ERR_BAD_CHECKSUM;
+    if (!validate_chord_preset(in_chord)) return SYSEX_ERR_BAD_SCHEMA;
+
+    memcpy(&g_sysex_work_chord, in_chord, sizeof(g_sysex_work_chord));
+    sanitize_preset_name(g_sysex_work_chord.name);
+    g_sysex_work_chord.flags = PRESET_FLAG_USED;
+    g_sysex_work_chord.checksum = calculate_preset_checksum(&g_sysex_work_chord, (uint32_t)sizeof(g_sysex_work_chord));
+
+    if (slot < 0) {
+        if (g_chord_recall_fn) g_chord_recall_fn(&g_sysex_work_chord);
+        preset_sysex_notify_activity("WEBAPP: AUDITION", false, false);
+        return SYSEX_OK;
+    }
+    if (slot >= TOTAL_CHORD_PRESETS) return SYSEX_ERR_BAD_SLOT;
+    memcpy(&g_chord_bank[slot], &g_sysex_work_chord, sizeof(g_sysex_work_chord));
+    g_sysex_dirty_flash_mask |= (uint8_t)DIRTY_BIT_CHORD;
+    preset_sysex_notify_activity("WEBAPP: CHORD STAGED", false, false);
+    return SYSEX_OK;
+}
+
+uint8_t preset_sysex_put_snapshot_ram(uint8_t mod, int16_t slot, bool audition, const snapshot_preset_t *in_snap)
+{
+    if (!in_snap) return SYSEX_ERR_BAD_LEN;
+    if (mod >= TOTAL_MODULES) return SYSEX_ERR_BAD_SLOT;
+    if (in_snap->checksum != calculate_preset_checksum(in_snap, (uint32_t)sizeof(snapshot_preset_t)))
+        return SYSEX_ERR_BAD_CHECKSUM;
+    if (!validate_snapshot_preset(in_snap, mod)) return SYSEX_ERR_BAD_SCHEMA;
+
+    memcpy(&g_sysex_work_snap, in_snap, sizeof(g_sysex_work_snap));
+    sanitize_preset_name(g_sysex_work_snap.name);
+    g_sysex_work_snap.module_id = (uint8_t)(PRESET_CAT_EDIT + mod);
+    g_sysex_work_snap.flags = PRESET_FLAG_USED;
+    g_sysex_work_snap.checksum = calculate_preset_checksum(&g_sysex_work_snap, (uint32_t)sizeof(g_sysex_work_snap));
+
+    if (audition) {
+        if (g_snapshot_recall_fn) g_snapshot_recall_fn((preset_category_t)(PRESET_CAT_EDIT + mod), &g_sysex_work_snap);
+        preset_sysex_notify_activity("WEBAPP: AUDITION", false, false);
+        return SYSEX_OK;
+    }
+    if (slot < 0 || slot >= TOTAL_SNAPSHOT_PRESETS) return SYSEX_ERR_BAD_SLOT;
+    memcpy(&g_snapshot_bank[mod][slot], &g_sysex_work_snap, sizeof(g_sysex_work_snap));
+    g_sysex_dirty_flash_mask |= (uint8_t)DIRTY_BIT_SNAP;
+    preset_sysex_notify_activity("WEBAPP: SNAP STAGED", false, false);
+    return SYSEX_OK;
+}
+
+uint8_t preset_sysex_delete_ram(uint8_t bank, uint8_t slot)
+{
+    if (bank == 0u) { /* PATCH */
+        if (slot >= TOTAL_PATCH_PRESETS) return SYSEX_ERR_BAD_SLOT;
+        preset_init_default(&g_patch_bank[slot], slot == 0u);
+        g_sysex_dirty_flash_mask |= (uint8_t)(1u << PATCH_SLOT_OF(slot));
+    } else if (bank == 1u) { /* CHORD */
+        if (slot >= TOTAL_CHORD_PRESETS) return SYSEX_ERR_BAD_SLOT;
+        chord_preset_init_default(&g_chord_bank[slot], slot == 0u);
+        g_sysex_dirty_flash_mask |= (uint8_t)DIRTY_BIT_CHORD;
+    } else if (bank == 2u) { /* SNAPSHOT (slot = mod*8 + s) */
+        uint8_t mod = slot >> 3;
+        uint8_t s = slot & 7u;
+        if (mod >= TOTAL_MODULES) return SYSEX_ERR_BAD_SLOT;
+        memset(&g_snapshot_bank[mod][s], 0, sizeof(snapshot_preset_t));
+        g_sysex_dirty_flash_mask |= (uint8_t)DIRTY_BIT_SNAP;
+    } else {
+        return SYSEX_ERR_BAD_SLOT;
+    }
+    preset_sysex_notify_activity("WEBAPP: SLOT CLEARED", false, false);
+    return SYSEX_OK;
+}
+
+uint8_t preset_sysex_commit_flash(uint8_t mask, uint8_t *committed_out)
+{
+    uint8_t todo = (mask == 0x7Fu) ? g_sysex_dirty_flash_mask : (uint8_t)(mask & 0x3Fu);
+    uint8_t committed = 0u;
+    bool any_fail = false;
+
+    if (todo == 0u) {
+        if (committed_out) *committed_out = 0u;
+        preset_sysex_notify_activity("NOTHING TO SAVE", false, false);
+        return SYSEX_OK;
+    }
+
+    if (g_sysex_silence_fn) g_sysex_silence_fn();
+
+    for (uint32_t s = 0; s < PATCH_SLOT_COUNT; s++) {
+        if (todo & (1u << s)) {
+            if (save_patch_slot(s) == 0) committed |= (uint8_t)(1u << s);
+            else any_fail = true;
+        }
+    }
+    if (todo & DIRTY_BIT_CHORD) {
+        if (slot_save(CHORD_FLASH_SLOT, g_chord_bank, (uint32_t)sizeof(g_chord_bank)) == 0) {
+            g_sysex_dirty_flash_mask &= (uint8_t)~DIRTY_BIT_CHORD;
+            committed |= (uint8_t)DIRTY_BIT_CHORD;
+        } else {
+            any_fail = true;
+        }
+    }
+    if (todo & DIRTY_BIT_SNAP) {
+        if (blob_save(0, g_snapshot_bank, (uint32_t)sizeof(g_snapshot_bank)) == 0) {
+            g_sysex_dirty_flash_mask &= (uint8_t)~DIRTY_BIT_SNAP;
+            committed |= (uint8_t)DIRTY_BIT_SNAP;
+        } else {
+            any_fail = true;
+        }
+    }
+
+    if (committed_out) *committed_out = committed;
+    g_saved_flash_ms = fm1_ms;
+    g_last_drawn_hash = ~0u;
+
+    if (any_fail) {
+        preset_sysex_notify_activity("FLASH SAVE ERR", true, true);
+        return SYSEX_ERR_FLASH_FAIL;
+    }
+    preset_sysex_notify_activity("FLASH SAVED!", true, false);
+    return SYSEX_OK;
 }
 
 /* --- SysEx Dump UI helpers --- */
 
 static int16_t sysex_slot_max(void)
 {
-    return g_sysex_bank == 0 ? TOTAL_PATCH_PRESETS : TOTAL_CHORD_PRESETS;
+    if (g_sysex_bank == 0u) return TOTAL_PATCH_PRESETS;
+    if (g_sysex_bank == 1u) return TOTAL_CHORD_PRESETS;
+    return TOTAL_SNAPSHOT_PRESETS;
 }
 
-/* Capture the live synth state into a patch preset for ACTIVE export */
-static bool preset_sysex_capture_active_patch(patch_preset_t *out)
+/* Capture the live synth state into a preset for ACTIVE export */
+bool preset_sysex_capture_active_patch_pub(patch_preset_t *out)
 {
-    if (!g_patch_capture_fn) return false;
+    if (!out || !g_patch_capture_fn) return false;
     memset(out, 0, sizeof(*out));
     memcpy(out->name, "ACTIVE PATCH    ", PRESET_NAME_LEN);
     out->name[PRESET_NAME_LEN] = '\0';
@@ -412,10 +725,36 @@ static bool preset_sysex_capture_active_patch(patch_preset_t *out)
     return true;
 }
 
+bool preset_sysex_capture_active_chord_pub(chord_preset_t *out)
+{
+    if (!out || !g_chord_capture_fn) return false;
+    memset(out, 0, sizeof(*out));
+    memcpy(out->name, "ACTIVE CHORD    ", PRESET_NAME_LEN);
+    out->name[PRESET_NAME_LEN] = '\0';
+    out->version = PRESET_SCHEMA_VERSION;
+    out->flags = PRESET_FLAG_USED;
+    g_chord_capture_fn(out);
+    out->checksum = calculate_preset_checksum(out, (uint32_t)sizeof(*out));
+    return true;
+}
+
+bool preset_sysex_capture_active_snapshot_pub(uint8_t mod, snapshot_preset_t *out)
+{
+    if (!out || !g_snapshot_capture_fn || mod >= TOTAL_MODULES) return false;
+    memset(out, 0, sizeof(*out));
+    memcpy(out->name, "ACTIVE SNAPSHOT ", PRESET_NAME_LEN);
+    out->name[PRESET_NAME_LEN] = '\0';
+    out->module_id = (uint8_t)(PRESET_CAT_EDIT + mod);
+    out->flags = PRESET_FLAG_USED;
+    g_snapshot_capture_fn((preset_category_t)(PRESET_CAT_EDIT + mod), out);
+    out->checksum = calculate_preset_checksum(out, (uint32_t)sizeof(*out));
+    return true;
+}
+
 /* Open the SysEx Dump screen in EXPORT mode */
 void preset_sysex_open_dump(void)
 {
-    lcd_fill(0, 0, 240, 240, C_BLACK);
+    lcd_fill(0, 0, 240, 240, UI_BG);
     g_active = true;
     g_ui_state = UI_STATE_SYSEX_DUMP;
     g_sysex_mode = 0;   /* EXPORT */
@@ -424,53 +763,66 @@ void preset_sysex_open_dump(void)
     g_sysex_param_sel = 0;
     g_sysex_rx_staged = false;
     g_sysex_executed = false;
+    g_sysex_exec_failed = false;
     g_last_drawn_hash = ~0u;
 }
 
-/* Stage a received SysEx preset and switch to IMPORT mode */
-void preset_sysex_stage_received(bool is_patch, const void *preset_data)
+/* Stage a received SysEx preset (bank_type: 0=PATCH, 1=CHORD, 2..7=snapshots) and switch to IMPORT mode */
+void preset_sysex_stage_received(uint8_t bank_type, const void *preset_data)
 {
+    if (!preset_data || bank_type > 7u) return;
     g_sysex_rx_staged = true;
-    g_sysex_rx_is_patch = is_patch;
+    g_sysex_rx_bank = bank_type;
+    g_sysex_bank = bank_type;
+    if (g_sysex_slot >= sysex_slot_max()) g_sysex_slot = sysex_slot_max() - 1;
     g_sysex_mode = 1;   /* IMPORT */
     g_ui_state = UI_STATE_SYSEX_DUMP;
     g_active = true;
-    g_sysex_param_sel = 0;
+    g_sysex_param_sel = 2; /* Focus Slot so user picks destination quickly */
     g_sysex_executed = false;
+    g_sysex_exec_failed = false;
     g_last_drawn_hash = ~0u;
 
-    if (is_patch)
+    if (bank_type == 0u)
         memcpy(&g_sysex_staged_patch, preset_data, sizeof(patch_preset_t));
-    else
+    else if (bank_type == 1u)
         memcpy(&g_sysex_staged_chord, preset_data, sizeof(chord_preset_t));
+    else
+        memcpy(&g_sysex_staged_snap, preset_data, sizeof(snapshot_preset_t));
 }
 
 /* Execute an export: stream the selected bank+slot as SysEx */
-static void preset_sysex_do_export(void)
+static bool preset_sysex_do_export(void)
 {
-    uint8_t cmd = g_sysex_bank == 0 ? CMD_DUMP_PATCH : CMD_DUMP_CHORD;
-
-    if (g_sysex_slot < 0) {
-        /* ACTIVE: capture live synth state, stream from buffer */
-        if (g_sysex_bank == 0) {
-            patch_preset_t active;
-            if (!preset_sysex_capture_active_patch(&active)) return;
-            sysex_trigger_export_buffer(CMD_DUMP_PATCH, (const uint8_t *)&active, sizeof(active));
+    bool ok = false;
+    if (g_sysex_bank == 0u) {
+        if (g_sysex_slot < 0) {
+            if (!preset_sysex_capture_active_patch_pub(&g_sysex_work_patch)) return false;
+            ok = sysex_trigger_export_buffer(CMD_DUMP_PATCH, SYSEX_SLOT_ACTIVE,
+                                             (const uint8_t *)&g_sysex_work_patch, sizeof(g_sysex_work_patch));
         } else {
-            chord_preset_t active;
-            memset(&active, 0, sizeof(active));
-            memcpy(active.name, "ACTIVE CHORD    ", PRESET_NAME_LEN);
-            active.name[PRESET_NAME_LEN] = '\0';
-            active.version = PRESET_SCHEMA_VERSION;
-            active.flags = PRESET_FLAG_USED;
-            if (g_chord_capture_fn) g_chord_capture_fn(&active);
-            active.checksum = calculate_preset_checksum(&active, (uint32_t)sizeof(active));
-            sysex_trigger_export_buffer(CMD_DUMP_CHORD, (const uint8_t *)&active, sizeof(active));
+            ok = sysex_trigger_export(CMD_DUMP_PATCH, g_sysex_slot);
+        }
+    } else if (g_sysex_bank == 1u) {
+        if (g_sysex_slot < 0) {
+            if (!preset_sysex_capture_active_chord_pub(&g_sysex_work_chord)) return false;
+            ok = sysex_trigger_export_buffer(CMD_DUMP_CHORD, SYSEX_SLOT_ACTIVE,
+                                             (const uint8_t *)&g_sysex_work_chord, sizeof(g_sysex_work_chord));
+        } else {
+            ok = sysex_trigger_export(CMD_DUMP_CHORD, g_sysex_slot);
         }
     } else {
-        /* Bank slot: stream from existing bank */
-        sysex_trigger_export(cmd, g_sysex_slot);
+        uint8_t mod = (uint8_t)(g_sysex_bank - 2u);
+        if (g_sysex_slot < 0) {
+            if (!preset_sysex_capture_active_snapshot_pub(mod, &g_sysex_work_snap)) return false;
+            ok = sysex_trigger_export_buffer(CMD_DUMP_SNAP, (uint8_t)(0x40u | mod),
+                                             (const uint8_t *)&g_sysex_work_snap, sizeof(g_sysex_work_snap));
+        } else {
+            int16_t packed_slot = (int16_t)(((uint16_t)mod << 3) | ((uint16_t)g_sysex_slot & 7u));
+            ok = sysex_trigger_export(CMD_DUMP_SNAP, packed_slot);
+        }
     }
+    return ok;
 }
 
 static int find_char_in_set(const char *set, uint32_t len, char c)
@@ -503,16 +855,16 @@ static void preset_init_default(patch_preset_t *preset, bool mark_used)
         preset->synth_parameters[20 + k] = 0;
         preset->synth_parameters[24 + k] = 24;
     }
-    preset->synth_parameters[36] = (int16_t)(((uint16_t)(0 + 100) & 0xFFu) | (((uint16_t)(0 + 100) & 0xFFu) << 8));
-    preset->synth_parameters[37] = (int16_t)(((uint16_t)1 & 0x1Fu) | (((uint16_t)0 & 0x0Fu) << 5) | (((uint16_t)0 & 0x0Fu) << 9) | (((uint16_t)0 & 0x07u) << 13));
-    preset->synth_parameters[28] = 0;
+    preset->synth_parameters[28] = 20; /* STEREO_FX_MIN_DELAY_MS */
     preset->synth_parameters[29] = 0;
-    preset->synth_parameters[30] = (int16_t)(((uint16_t)48 & 0x3F) | (((uint16_t)0 & 0x03) << 6) | ((((uint16_t)48 & 0x3F) | (((uint16_t)0 & 0x03) << 6)) << 8));
-    preset->synth_parameters[31] = (int16_t)(((uint16_t)48 & 0x3F) | (((uint16_t)0 & 0x03) << 6) | ((((uint16_t)48 & 0x3F) | (((uint16_t)0 & 0x03) << 6)) << 8));
-    preset->synth_parameters[32] = 0;
-    preset->synth_parameters[33] = 0;
-    preset->synth_parameters[34] = 0;
-    preset->synth_parameters[35] = 0;
+    preset->synth_parameters[30] = (int16_t)(((uint16_t)48 & 0x3Fu) | ((((uint16_t)48 & 0x3Fu)) << 8));
+    preset->synth_parameters[31] = (int16_t)(((uint16_t)48 & 0x3Fu) | ((((uint16_t)48 & 0x3Fu)) << 8));
+    preset->synth_parameters[32] = 0; /* FX send V1/V2 + bypass=0 */
+    preset->synth_parameters[33] = 0; /* FX send V3/V4 */
+    preset->synth_parameters[34] = (int16_t)(1u | (1u << 4)); /* LFO1=Tri, LFO2=Tri, free run */
+    preset->synth_parameters[35] = (int16_t)(20u | (40u << 8)); /* LFO1=2.0Hz, LFO2=4.0Hz */
+    preset->synth_parameters[36] = 0; /* LFO1/2 delay=0 */
+    preset->synth_parameters[37] = (int16_t)(((uint16_t)1 & 0x1Fu) | (((uint16_t)0 & 0x07u) << 13));
 
     preset->checksum = calculate_preset_checksum(preset, (uint32_t)sizeof(patch_preset_t));
 }
@@ -523,6 +875,7 @@ static bool validate_patch_preset(const patch_preset_t *p)
     if (p->version != PRESET_SCHEMA_VERSION) return false;
     if (p->checksum != calculate_preset_checksum(p, (uint32_t)sizeof(patch_preset_t))) return false;
     if (p->name[PRESET_NAME_LEN] != '\0') return false;
+    if (!validate_chord_map_notes(&p->chord_map)) return false;
 
     for (int m = 0; m < MACRO_SLOT_COUNT; m++) {
         for (int i = 0; i < MACRO_LINKS_PER_SLOT; i++) {
@@ -545,6 +898,7 @@ void preset_manager_init(preset_capture_fn_t legacy_capture, preset_recall_fn_t 
     g_target_slot = 0;
     g_cursor_pos = 0;
     g_last_drawn_hash = ~0u;
+    g_sysex_dirty_flash_mask = 0u;
 
     /* 1. Load Patch presets from flash slots 0..PATCH_SLOT_COUNT-1 (16 presets per slot) */
     for (uint32_t s = 0; s < PATCH_SLOT_COUNT; s++) {
@@ -575,23 +929,19 @@ void preset_manager_init(preset_capture_fn_t legacy_capture, preset_recall_fn_t 
     /* 2. Load Chord presets from flash slot CHORD_FLASH_SLOT */
     if (slot_load(CHORD_FLASH_SLOT, g_chord_bank, (uint32_t)sizeof(g_chord_bank)) != 0) {
         for (int16_t i = 0; i < TOTAL_CHORD_PRESETS; i++) {
-            memset(&g_chord_bank[i], 0, sizeof(chord_preset_t));
-            g_chord_bank[i].flags = 0;
+            chord_preset_init_default(&g_chord_bank[i], i == 0);
         }
-        chord_preset_t *c0 = &g_chord_bank[0];
-        c0->flags = PRESET_FLAG_USED;
-        c0->version = 1;
-        memcpy(c0->name, "INIT CHORDS     ", PRESET_NAME_LEN);
-        c0->name[PRESET_NAME_LEN] = '\0';
-        chord_mapper_factory_init(&c0->chord_map);
-        c0->checksum = calculate_preset_checksum(c0, (uint32_t)sizeof(chord_preset_t));
     } else {
+        int chord0_valid = 0;
         for (int16_t i = 0; i < TOTAL_CHORD_PRESETS; i++) {
-            if (g_chord_bank[i].flags & PRESET_FLAG_USED) {
-                if (g_chord_bank[i].checksum != calculate_preset_checksum(&g_chord_bank[i], (uint32_t)sizeof(chord_preset_t))) {
-                    g_chord_bank[i].flags = 0;
-                }
+            if (validate_chord_preset(&g_chord_bank[i])) {
+                if (i == 0) chord0_valid = 1;
+                continue;
             }
+            chord_preset_init_default(&g_chord_bank[i], false);
+        }
+        if (!chord0_valid) {
+            chord_preset_init_default(&g_chord_bank[0], true);
         }
     }
 
@@ -607,8 +957,8 @@ void preset_manager_init(preset_capture_fn_t legacy_capture, preset_recall_fn_t 
         for (int m = 0; m < TOTAL_MODULES; m++) {
             for (int s = 0; s < TOTAL_SNAPSHOT_PRESETS; s++) {
                 if (g_snapshot_bank[m][s].flags & PRESET_FLAG_USED) {
-                    if (g_snapshot_bank[m][s].checksum != calculate_preset_checksum(&g_snapshot_bank[m][s], (uint32_t)sizeof(snapshot_preset_t))) {
-                        g_snapshot_bank[m][s].flags = 0;
+                    if (!validate_snapshot_preset(&g_snapshot_bank[m][s], (uint8_t)m)) {
+                        memset(&g_snapshot_bank[m][s], 0, sizeof(snapshot_preset_t));
                     }
                 }
             }
@@ -628,6 +978,15 @@ void preset_manager_register_hooks(patch_capture_fn_t patch_cap, patch_recall_fn
     g_snapshot_recall_fn = snap_rec;
 }
 
+void preset_manager_register_sysex_hooks(sysex_silence_fn_t silence_fn,
+                                         sysex_toast_fn_t toast_fn,
+                                         sysex_midi_ch_fn_t midi_ch_fn)
+{
+    g_sysex_silence_fn = silence_fn;
+    g_sysex_toast_fn = toast_fn;
+    g_sysex_midi_ch_fn = midi_ch_fn;
+}
+
 void preset_manager_open_category(preset_category_t cat)
 {
     if (g_category != cat) {
@@ -638,6 +997,7 @@ void preset_manager_open_category(preset_category_t cat)
     g_ui_state = UI_STATE_PRESET_BROWSE;
     g_cursor_pos = 0;
     g_last_drawn_hash = ~0u;
+    g_sysex_dirty_flash_mask = 0u;
 }
 
 void preset_manager_open(void)
@@ -770,17 +1130,11 @@ void preset_manager_handle_buttons(uint32_t b)
                 }
 
                 for (int16_t i = 0; i < TOTAL_CHORD_PRESETS; i++) {
-                    memset(&g_chord_bank[i], 0, sizeof(chord_preset_t));
-                    g_chord_bank[i].flags = 0;
+                    chord_preset_init_default(&g_chord_bank[i], i == 0);
                 }
-                chord_preset_t *c0 = &g_chord_bank[0];
-                c0->flags = PRESET_FLAG_USED;
-                c0->version = 1;
-                memcpy(c0->name, "INIT CHORDS     ", PRESET_NAME_LEN);
-                c0->name[PRESET_NAME_LEN] = '\0';
-                chord_mapper_factory_init(&c0->chord_map);
-                c0->checksum = calculate_preset_checksum(c0, (uint32_t)sizeof(chord_preset_t));
-                slot_save(CHORD_FLASH_SLOT, g_chord_bank, (uint32_t)sizeof(g_chord_bank));
+                if (slot_save(CHORD_FLASH_SLOT, g_chord_bank, (uint32_t)sizeof(g_chord_bank)) == 0) {
+                    g_sysex_dirty_flash_mask &= (uint8_t)~DIRTY_BIT_CHORD;
+                }
 
                 for (int m = 0; m < TOTAL_MODULES; m++) {
                     for (int s = 0; s < TOTAL_SNAPSHOT_PRESETS; s++) {
@@ -788,7 +1142,9 @@ void preset_manager_handle_buttons(uint32_t b)
                         g_snapshot_bank[m][s].flags = 0;
                     }
                 }
-                blob_save(0, g_snapshot_bank, (uint32_t)sizeof(g_snapshot_bank));
+                if (blob_save(0, g_snapshot_bank, (uint32_t)sizeof(g_snapshot_bank)) == 0) {
+                    g_sysex_dirty_flash_mask &= (uint8_t)~DIRTY_BIT_SNAP;
+                }
 
                 g_ui_state = UI_STATE_PRESET_BROWSE;
                 g_current_slot = 0;
@@ -809,35 +1165,41 @@ void preset_manager_handle_buttons(uint32_t b)
                 preset_manager_close();
                 g_sysex_rx_staged = false;
                 g_sysex_executed = false;
+                g_sysex_exec_failed = false;
             } else if (b & (1u << BTN_OCT_UP)) {
                 /* Execute: export or import commit */
-                if (g_sysex_mode == 0) {
-                    /* EXPORT: send SysEx dump */
-                    preset_sysex_do_export();
-                } else {
-                    /* IMPORT: commit staged data to destination */
-                    if (g_sysex_rx_staged) {
-                        if (g_sysex_rx_is_patch) {
-                            if (g_sysex_slot < 0) {
-                                /* ACTIVE: audition only, no flash write */
-                                if (g_patch_recall_fn)
-                                    g_patch_recall_fn(&g_sysex_staged_patch);
-                            } else {
-                                preset_sysex_import_patch(g_sysex_slot, &g_sysex_staged_patch);
-                            }
+                g_sysex_exec_failed = false;
+                if (g_sysex_mode == 0u) {
+                    bool ok = preset_sysex_do_export();
+                    g_sysex_executed = true;
+                    g_sysex_exec_failed = !ok;
+                    preset_sysex_notify_activity(ok ? "SENT OK" : "USB TIMEOUT", false, !ok);
+                } else if (g_sysex_rx_staged) {
+                    if (g_sysex_rx_bank == 0u) {
+                        if (g_sysex_slot < 0) {
+                            if (g_patch_recall_fn) g_patch_recall_fn(&g_sysex_staged_patch);
                         } else {
-                            if (g_sysex_slot < 0) {
-                                if (g_chord_recall_fn)
-                                    g_chord_recall_fn(&g_sysex_staged_chord);
-                            } else {
-                                preset_sysex_import_chord(g_sysex_slot, &g_sysex_staged_chord);
-                            }
+                            preset_sysex_import_patch(g_sysex_slot, &g_sysex_staged_patch);
                         }
-                        g_sysex_rx_staged = false;
+                    } else if (g_sysex_rx_bank == 1u) {
+                        if (g_sysex_slot < 0) {
+                            if (g_chord_recall_fn) g_chord_recall_fn(&g_sysex_staged_chord);
+                        } else {
+                            preset_sysex_import_chord(g_sysex_slot, &g_sysex_staged_chord);
+                        }
+                    } else {
+                        uint8_t mod = (uint8_t)(g_sysex_rx_bank - 2u);
+                        if (g_sysex_slot < 0) {
+                            if (g_snapshot_recall_fn)
+                                g_snapshot_recall_fn((preset_category_t)(PRESET_CAT_EDIT + mod), &g_sysex_staged_snap);
+                        } else {
+                            preset_sysex_import_snapshot(mod, g_sysex_slot, &g_sysex_staged_snap);
+                        }
                     }
+                    g_sysex_rx_staged = false;
+                    g_sysex_executed = true;
+                    preset_sysex_notify_activity("APPLIED", false, false);
                 }
-                g_sysex_executed = true;
-                /* Stay on SYSEX_DUMP to show result; user closes with OCT- or SAVE */
                 g_last_drawn_hash = ~0u;
             }
             break;
@@ -913,7 +1275,7 @@ void preset_manager_handle_encoders(void)
             g_edit_name[g_cursor_pos] = CHARSET_NUM[new_idx];
         }
     } else if (g_ui_state == UI_STATE_SYSEX_DUMP) {
-        /* ENC_SELECT: jump between parameters (Slot -> Bank -> Mode -> Slot) */
+        /* ENC_SELECT: jump between parameters (0=Mode, 1=Bank, 2=Slot) */
         int32_t es = fm1_enc_take(ENC_SELECT);
         if (es != 0) {
             int32_t sel = (int32_t)g_sysex_param_sel + es;
@@ -921,27 +1283,30 @@ void preset_manager_handle_encoders(void)
             if (sel < 0) sel += 3;
             g_sysex_param_sel = (uint8_t)sel;
             g_sysex_executed = false;
-            g_last_drawn_hash = ~0u;
+            g_sysex_exec_failed = false;
         }
 
         /* ENC_ALGORITHM: change the value of the currently selected parameter */
         int32_t ea = fm1_enc_take(ENC_ALGORITHM);
         if (ea != 0) {
-            if (g_sysex_param_sel == 0) {   /* Slot */
-                int16_t max_slots = sysex_slot_max();
-                int16_t new_slot = g_sysex_slot + (int16_t)ea;
-                if (new_slot < -1) new_slot = -1;
-                if (new_slot >= max_slots) new_slot = max_slots - 1;
-                g_sysex_slot = new_slot;
-            } else if (g_sysex_param_sel == 1) {   /* Bank */
-                g_sysex_bank = (g_sysex_bank == 0) ? 1 : 0;
+            if (g_sysex_param_sel == 0u) {        /* Mode */
+                g_sysex_mode = (g_sysex_mode == 0u) ? 1u : 0u;
+            } else if (g_sysex_param_sel == 1u) { /* Bank (0..7) */
+                int32_t nb = (int32_t)g_sysex_bank + ea;
+                nb %= 8;
+                if (nb < 0) nb += 8;
+                g_sysex_bank = (uint8_t)nb;
                 int16_t max_slots = sysex_slot_max();
                 if (g_sysex_slot >= max_slots) g_sysex_slot = max_slots - 1;
-            } else if (g_sysex_param_sel == 2) {   /* Mode */
-                g_sysex_mode = (g_sysex_mode == 0) ? 1 : 0;
+            } else if (g_sysex_param_sel == 2u) { /* Slot */
+                int16_t max_slots = sysex_slot_max();
+                int32_t new_slot = (int32_t)g_sysex_slot + ea;
+                if (new_slot < -1) new_slot = -1;
+                if (new_slot >= max_slots) new_slot = max_slots - 1;
+                g_sysex_slot = (int16_t)new_slot;
             }
             g_sysex_executed = false;
-            g_last_drawn_hash = ~0u;
+            g_sysex_exec_failed = false;
         }
     }
 }
@@ -958,12 +1323,39 @@ static void format_slot_str(char *buf, int16_t slot, int16_t max_slots)
     buf[3] = '\0';
 }
 
+static const char *get_sysex_target_name(void)
+{
+    if (g_sysex_mode == 1u && g_sysex_rx_staged) {
+        if (g_sysex_rx_bank == 0u) return g_sysex_staged_patch.name;
+        if (g_sysex_rx_bank == 1u) return g_sysex_staged_chord.name;
+        return g_sysex_staged_snap.name;
+    }
+    if (g_sysex_slot < 0) return "<LIVE STATE>";
+    if (g_sysex_bank == 0u) {
+        if (g_sysex_slot < TOTAL_PATCH_PRESETS && (g_patch_bank[g_sysex_slot].flags & PRESET_FLAG_USED))
+            return g_patch_bank[g_sysex_slot].name;
+    } else if (g_sysex_bank == 1u) {
+        if (g_sysex_slot < TOTAL_CHORD_PRESETS && (g_chord_bank[g_sysex_slot].flags & PRESET_FLAG_USED))
+            return g_chord_bank[g_sysex_slot].name;
+    } else {
+        uint8_t mod = (uint8_t)(g_sysex_bank - 2u);
+        if (mod < TOTAL_MODULES && g_sysex_slot < TOTAL_SNAPSHOT_PRESETS &&
+            (g_snapshot_bank[mod][g_sysex_slot].flags & PRESET_FLAG_USED))
+            return g_snapshot_bank[mod][g_sysex_slot].name;
+    }
+    return "<EMPTY>";
+}
+
 /* Screen Rendering */
 void preset_manager_render(uint32_t blink_on)
 {
+    static const char *const SYSEX_BANK_NAMES[8] = {
+        "PATCH", "CHORD", "EDIT", "FX", "OSC", "ENV", "LFO", "GLOBAL"
+    };
     if (!g_active) return;
 
     int16_t max_slots = get_category_max_slots(g_category);
+    uint8_t usb_ok = sysex_usb_connected();
 
     /* Build state hash for selective redraw */
     uint32_t current_hash = ((uint32_t)g_category << 28) ^
@@ -976,6 +1368,17 @@ void preset_manager_render(uint32_t blink_on)
         for (uint8_t i = 0; i < PRESET_NAME_LEN; i++) {
             current_hash = (current_hash * 33u) ^ (uint8_t)g_edit_name[i];
         }
+    } else if (g_ui_state == UI_STATE_SYSEX_DUMP) {
+        current_hash ^= ((((uint32_t)g_sysex_mode << 20) ^
+                          ((uint32_t)g_sysex_bank << 12) ^
+                          ((uint32_t)(uint16_t)(g_sysex_slot + 1) << 4) ^
+                          ((uint32_t)g_sysex_param_sel << 1) ^
+                          (g_sysex_rx_staged ? 0x00100000u : 0u) ^
+                          (g_sysex_executed ? 0x00200000u : 0u) ^
+                          (g_sysex_exec_failed ? 0x00400000u : 0u) ^
+                          ((uint32_t)g_sysex_dirty_flash_mask << 2) ^
+                          (usb_ok ? 0x00800000u : 0u) ^
+                          (g_sysex_activity_seq * 2654435761u)) & 0x00FFFFFFu);
     }
 
     if (current_hash == g_last_drawn_hash) {
@@ -988,11 +1391,66 @@ void preset_manager_render(uint32_t blink_on)
     if (full_redraw) {
         lcd_fill(0, 0, 240, 240, UI_BG);
         if (g_ui_state == UI_STATE_SYSEX_DUMP) {
-            ui_draw_header("SYSEX DUMP");
+            ui_draw_header("SYSEX / USB");
         } else {
             const char *title = CATEGORY_TITLES[(int)g_category];
             ui_draw_header(title);
         }
+    }
+
+    if (g_ui_state == UI_STATE_SYSEX_DUMP) {
+        const char *mode_str = (g_sysex_mode == 0u) ? "EXPORT" : "IMPORT";
+        const char *bank_str = SYSEX_BANK_NAMES[g_sysex_bank & 7u];
+        char slot_str[16];
+        if (g_sysex_slot < 0)
+            memcpy(slot_str, "ACTIVE", 7);
+        else
+            format_slot_str(slot_str, g_sysex_slot, sysex_slot_max());
+
+        const char *target_name = get_sysex_target_name();
+        const char *usb_str = usb_ok ? "USB OK" : "NO USB";
+        const char *status_str = g_sysex_rx_status;
+        uint16_t status_col = g_sysex_exec_failed ? UI_DANGER : UI_ACCENT;
+        if (!g_sysex_executed && g_sysex_activity_seq == 0u) {
+            if (g_sysex_mode == 1u && g_sysex_rx_staged) status_str = "RX: STAGED";
+            else if (g_sysex_mode == 1u) status_str = "WAITING...";
+            else status_str = "READY TO SEND";
+        } else if (g_sysex_executed && g_sysex_mode == 0u) {
+            status_str = g_sysex_exec_failed ? "USB TIMEOUT" : "SENT OK";
+        }
+
+        ui_draw_list_row(44, "Mode", mode_str, g_sysex_param_sel == 0u,
+                         (g_sysex_param_sel == 0u) ? UI_ACCENT : UI_TEXT);
+        ui_draw_list_row(75, "Bank", bank_str, g_sysex_param_sel == 1u,
+                         (g_sysex_param_sel == 1u) ? UI_ACCENT : UI_TEXT);
+        ui_draw_list_row(106, "Slot", slot_str, g_sysex_param_sel == 2u,
+                         (g_sysex_param_sel == 2u) ? UI_ACCENT : UI_TEXT);
+
+        /* Info & status dark card (keeps top-right battery zone untouched) */
+        cv_begin(240, 48, UI_BG);
+        cv_round_rect(6, 0, 228, 46, 5, UI_CARD);
+        cv_text(14, 6, &FONT_XS, target_name, (g_sysex_slot < 0) ? UI_TEXT_DIM : UI_TEXT);
+        cv_text(226 - text_w(&FONT_XS, usb_str), 6, &FONT_XS, usb_str, usb_ok ? UI_OK : UI_TEXT_DIM);
+        cv_text(14, 25, &FONT_XS, "St:", UI_TEXT_DIM);
+        cv_text(36, 25, &FONT_XS, status_str, status_col);
+        cv_blit(0, 138);
+
+        /* Staged warning strip */
+        cv_begin(240, 16, UI_BG);
+        if (g_sysex_dirty_flash_mask != 0u) {
+            const char *warn = "RAM STAGED - SYNCING";
+            cv_text((240 - text_w(&FONT_XS, warn)) / 2, 1, &FONT_XS, warn, UI_WARN);
+        }
+        cv_blit(0, 188);
+
+        /* Footer control hints */
+        cv_begin(240, 32, UI_BG);
+        cv_text(12, 2, &FONT_XS, "SEL:Row     ALG:Val", UI_TEXT_DIM);
+        cv_text(12, 17, &FONT_XS, "OCT-:Exit   OCT+:Go", UI_TEXT);
+        cv_blit(0, 206);
+
+        g_last_drawn_hash = current_hash;
+        return;
     }
 
     /* Slot and Name cards */
@@ -1051,39 +1509,8 @@ void preset_manager_render(uint32_t blink_on)
                 cv_text(14, 20, &FONT_XS, "[OCT+] Yes    [OCT-] No", UI_TEXT_DIM);
                 cv_blit(0, 132);
                 break;
-            case UI_STATE_SYSEX_DUMP: {
-                const char *mode_str = g_sysex_mode == 0 ? "EXPORT" : "IMPORT";
-                const char *bank_str = g_sysex_bank == 0 ? "PATCH" : "CHORD";
-                char slot_str[16];
-                if (g_sysex_slot < 0)
-                    memcpy(slot_str, "ACTIVE", 7);
-                else
-                    format_slot_str(slot_str, g_sysex_slot, sysex_slot_max());
-
-                const char *status_str;
-                if (g_sysex_executed) {
-                    status_str = g_sysex_mode == 0 ? "SENT" : "APPLIED";
-                } else if (g_sysex_mode == 1 && g_sysex_rx_staged) {
-                    status_str = "RX: staged";
-                } else if (g_sysex_mode == 1) {
-                    status_str = "WAITING...";
-                } else {
-                    status_str = "READY TO SEND";
-                }
-
-                ui_draw_list_row(50, "Mode", mode_str, g_sysex_param_sel == 0,
-                                 (g_sysex_param_sel == 0) ? UI_ACCENT : UI_TEXT);
-                ui_draw_list_row(84, "Bank", bank_str, g_sysex_param_sel == 1,
-                                 (g_sysex_param_sel == 1) ? UI_ACCENT : UI_TEXT);
-                ui_draw_list_row(118, "Slot", slot_str, g_sysex_param_sel == 2,
-                                 (g_sysex_param_sel == 2) ? UI_ACCENT : UI_TEXT);
-                ui_draw_list_row(152, "Status", status_str, 0, UI_ACCENT);
-
-                cv_begin(240, 24, UI_BG);
-                cv_text(12, 5, &FONT_XS, "OCT- [cancel]     OCT+ [OK]", UI_TEXT_DIM);
-                cv_blit(0, 198);
+            case UI_STATE_SYSEX_DUMP:
                 break;
-            }
         }
     }
 

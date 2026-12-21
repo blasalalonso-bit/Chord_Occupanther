@@ -12,6 +12,7 @@
  *
  * Change SCRIPT below to try your own app. */
 #include <stdint.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -389,5 +390,14 @@ int main(int argc, char **argv)
 
 enum { FM1_ADC_BATT = 3, FM1_ADC_MASTER = 4 };
 int32_t fm1_adc_read(uint32_t ch) { return 0; }
-void sysex_trigger_export(uint8_t cmd, int16_t slot) { (void)cmd; (void)slot; }
-void sysex_trigger_export_buffer(uint8_t cmd, const uint8_t *buf, uint32_t len) { (void)cmd; (void)buf; (void)len; }
+#ifndef SYSEX_REAL_IMPL
+char g_sysex_rx_status[24] = "READY";
+uint32_t g_sysex_activity_seq = 0u;
+uint8_t sysex_usb_connected(void) { return 1u; }
+bool sysex_trigger_export(uint8_t cmd, int16_t slot) { (void)cmd; (void)slot; return true; }
+bool sysex_trigger_export_buffer(uint8_t cmd, uint8_t arg0, const uint8_t *buf, uint32_t len)
+{
+    (void)cmd; (void)arg0; (void)buf; (void)len;
+    return true;
+}
+#endif

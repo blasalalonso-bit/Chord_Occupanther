@@ -69,6 +69,7 @@ static const felucca_font_t FONT_XS = { 13 };
 #define UI_TEXT_DIM 0x8410u
 #define UI_ACCENT 0x07FFu
 #define UI_OK 0x07E0u
+#define UI_WARN 0xFFE0u
 #define UI_DANGER 0xF800u
 static void lcd_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t c) {}
 static void draw_text_box(uint32_t x, uint32_t y, uint32_t w, const felucca_font_t *f, const char *s, uint16_t c, int align) {}
@@ -91,8 +92,17 @@ enum { ENC_SELECT = 0, ENC_ALGORITHM = 1, ENC_KNOB1 = 2, ENC_KNOB2 = 3, ENC_KNOB
 #ifndef C_BLACK
 #define C_BLACK 0x0000u
 #endif
-void sysex_trigger_export(uint8_t cmd, int16_t slot) { (void)cmd; (void)slot; }
-void sysex_trigger_export_buffer(uint8_t cmd, const uint8_t *buf, uint32_t len) { (void)cmd; (void)buf; (void)len; }
+#ifndef SYSEX_REAL_IMPL
+char g_sysex_rx_status[24] = "READY";
+uint32_t g_sysex_activity_seq = 0u;
+uint8_t sysex_usb_connected(void) { return 1u; }
+bool sysex_trigger_export(uint8_t cmd, int16_t slot) { (void)cmd; (void)slot; return true; }
+bool sysex_trigger_export_buffer(uint8_t cmd, uint8_t arg0, const uint8_t *buf, uint32_t len)
+{
+    (void)cmd; (void)arg0; (void)buf; (void)len;
+    return true;
+}
+#endif
 
 #include "preset_manager.h"
 #include "preset_manager.c"
@@ -319,12 +329,20 @@ int main(void)
     assert(execute_category_load(PRESET_CAT_OSC, 0) == true);
     preset_manager_close();
 
-    /* 9. Regression test: patches (slots 0..3) and chords (slot 4) do not collide */
+    /* 9. Regression test: patches (slots 0..3) and chords (slot 4, 32 slots) do not collide */
+    assert(PRESET_SCHEMA_VERSION == 3);
+    assert(TOTAL_CHORD_PRESETS == 32);
+    assert(g_chord_bank[0].version == PRESET_SCHEMA_VERSION);
+    assert(sizeof(patch_preset_t) == 348u);
+    assert(sizeof(chord_preset_t) == 176u);
+    assert(sizeof(snapshot_preset_t) == 56u);
+
     g_test_captured[0] = 100; execute_category_save(PRESET_CAT_PATCH, 8,  "PATCH SLOT0_8   ");
     g_test_captured[0] = 101; execute_category_save(PRESET_CAT_PATCH, 16, "PATCH SLOT1_16  ");
     g_test_captured[0] = 102; execute_category_save(PRESET_CAT_PATCH, 32, "PATCH SLOT2_32  ");
     g_test_captured[0] = 103; execute_category_save(PRESET_CAT_PATCH, 48, "PATCH SLOT3_48  ");
     execute_category_save(PRESET_CAT_CHORD, 2, "CHORD SLOT4_2   ");
+    execute_category_save(PRESET_CAT_CHORD, 31, "CHORD SLOT4_31  ");
 
     /* Re-initialize from mock flash to prove persistence across all non-overlapping slots */
     mock_slot_load_rc = 0;
@@ -337,8 +355,32 @@ int main(void)
     assert(execute_category_load(PRESET_CAT_PATCH, 48) && g_test_recalled[0] == 103 && strncmp(g_test_recalled_name, "PATCH SLOT3_48", 14) == 0);
     assert(execute_category_load(PRESET_CAT_CHORD, 2));
     assert(strncmp(g_chord_bank[2].name, "CHORD SLOT4_2", 13) == 0);
+    assert(execute_category_load(PRESET_CAT_CHORD, 31));
+    assert(strncmp(g_chord_bank[31].name, "CHORD SLOT4_31", 14) == 0);
 
-    /* 10. Test Render does not crash */
+    /* 10. Test UI_STATE_SYSEX_DUMP focus/encoder mapping (0=Mode, 1=Bank, 2=Slot) */
+    preset_sysex_open_dump();
+    assert(g_ui_state == UI_STATE_SYSEX_DUMP && g_sysex_param_sel == 0);
+    mock_enc[ENC_ALGORITHM] = 1;
+    preset_manager_handle_encoders();
+    assert(g_sysex_mode == 1); /* sel 0 == Mode */
+    mock_enc[ENC_SELECT] = 1;
+    preset_manager_handle_encoders();
+    assert(g_sysex_param_sel == 1);
+    mock_enc[ENC_ALGORITHM] = 2;
+    preset_manager_handle_encoders();
+    assert(g_sysex_bank == 2); /* sel 1 == Bank (0..7) */
+    mock_enc[ENC_SELECT] = 1;
+    preset_manager_handle_encoders();
+    assert(g_sysex_param_sel == 2);
+    mock_enc[ENC_ALGORITHM] = 5;
+    preset_manager_handle_encoders();
+    assert(g_sysex_slot == 4); /* -1 + 5 == 4 */
+    preset_manager_render(1);
+    preset_manager_render(0);
+    preset_manager_close();
+
+    /* 11. Test Render does not crash */
     preset_manager_open_category(PRESET_CAT_PATCH);
     preset_manager_render(1);
     preset_manager_render(0);
