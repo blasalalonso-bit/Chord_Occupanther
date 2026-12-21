@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Chord Occupanther — Preset &amp; Chord Manager</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ff9233'/%3E%3Crect x='7' y='9' width='4' height='14' rx='1' fill='%23141517'/%3E%3Crect x='14' y='6' width='4' height='20' rx='1' fill='%23141517'/%3E%3Crect x='21' y='11' width='4' height='12' rx='1' fill='%23141517'/%3E%3C/svg%3E" />
+  <meta name="description" content="WebMIDI preset bank manager and 3-octave C3–C6 chord snapshot editor for the M-VAVE FM-1 and SMK-37 running Chord Occupanther firmware." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div>
+          <h1>Chord Occupanther</h1>
+          <p class="subtitle">FM-1 / SMK-37 · Schema v3 · 64 Patches · 32 Chords</p>
+        </div>
+      </div>
+
+      <nav class="main-nav" aria-label="Workspace">
+        <button id="nav-chord-editor" class="nav-tab active" type="button">Chord Editor</button>
+        <button id="nav-send-list" class="nav-tab" type="button">Preset Send List</button>
+      </nav>
+
+      <div class="midi-bar">
+        <div class="port-fields">
+          <label class="port-field">
+            <span>FM-1 In</span>
+            <select id="midi-in-select" aria-label="FM-1 MIDI Input"></select>
+          </label>
+          <label class="port-field">
+            <span>FM-1 Out</span>
+            <select id="midi-out-select" aria-label="FM-1 MIDI Output"></select>
+          </label>
+          <label class="port-field">
+            <span>Learn In</span>
+            <select id="midi-learn-select" aria-label="MIDI Learn Input"></select>
+          </label>
+        </div>
+
+        <div class="conn-controls">
+          <div class="conn-status" title="USB-MIDI Sync Status">
+            <span id="conn-dot" class="led"></span>
+            <span id="conn-text" class="mono">Offline</span>
+          </div>
+          <button id="btn-connect" class="btn btn-teal" type="button">Connect</button>
+          <button id="btn-pull-all" class="btn btn-ghost" type="button" disabled>Pull All</button>
+          <button id="btn-backup-json" class="btn btn-ghost" type="button">Backup</button>
+          <button id="btn-load-json" class="btn btn-ghost" type="button">Load</button>
+          <input id="input-load-json" type="file" accept=".json" hidden />
+        </div>
+      </div>
+    </header>
+
+    <div id="midi-banner" class="midi-banner" hidden></div>
+
+    <main class="workspace">
+      <section id="view-chord-editor" class="view" aria-label="Chord Snapshot Editor"></section>
+      <section id="view-send-list" class="view" aria-label="Preset Send List Manager" hidden></section>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
