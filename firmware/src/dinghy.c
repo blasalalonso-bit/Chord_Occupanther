@@ -139,6 +139,19 @@ static void app_main(void)
         uint32_t base = (uint32_t)((int32_t)KEY0 + 12 * oct);
         platform_poll();
 
+        static const uint32_t BTN_WATCH[8] = { BTN_FX, BTN_EDIT, BTN_SEL, BTN_ENV, BTN_LFO, BTN_ARP, BTN_REC, BTN_GLO };
+        const ui_menu_subpage_desc_t *held_menu;
+        b = fm1_input_edges(&rel);              /* buttons pressed since the last call (bit = button id) */
+        for (k = 0; k < 8u; k++) {
+            uint32_t btn_id = BTN_WATCH[k];
+            if (b & (1u << btn_id)) {
+                btn_down_time[btn_id] = fm1_ms;
+                btn_long_fired[btn_id] = 0;
+                btn_combo_used[btn_id] = 0;
+            }
+        }
+        held_menu = ui_find_held_multi_menu(fm1_in.buttons);
+
         keys = fm1_in.notes;                    /* bit k: key k (0 = F3 .. 26 = G5) */
         down = keys & ~prev;
         up = prev & ~keys;
@@ -150,26 +163,49 @@ static void app_main(void)
             uint32_t vel = 100;
 #endif
             if (down >> k & 1u) {
-                held[k] = (uint8_t)(base + k);
-                if (seq_is_recording(&sequencer)) {
-                    seq_record_note(&sequencer, held[k], vel);
+                if (held_menu) {
+                    uint32_t sub;
+                    for (sub = 0; sub < held_menu->num_subpages && sub < SUBPAGE_MAX_COUNT; sub++) {
+                        if (SUBPAGE_BLACK_KEYS[sub] == k) {
+                            uint32_t m;
+                            for (m = 0; m < UI_MULTI_MENU_COUNT; m++) {
+                                if (fm1_in.buttons & (1u << UI_MULTI_MENUS[m].btn_id))
+                                    btn_combo_used[UI_MULTI_MENUS[m].btn_id] = 1u;
+                            }
+                            ui_enter_menu_subpage(held_menu->btn_id, (uint8_t)sub);
+                            break;
+                        }
+                    }
+                } else {
+                    held[k] = (uint8_t)(base + k);
+                    if (seq_is_recording(&sequencer)) {
+                        seq_record_note(&sequencer, held[k], vel);
+                    }
+                    play(held[k], vel);
+                    midi_send(0x90u | out_ch, held[k], vel);
                 }
-                play(held[k], vel);
-                midi_send(0x90u | out_ch, held[k], vel);
             }
-            if (up >> k & 1u) { stop(held[k]); midi_send(0x80u | out_ch, held[k], 0); }
+            if (up >> k & 1u) {
+                if (held[k]) {
+                    stop(held[k]);
+                    midi_send(0x80u | out_ch, held[k], 0);
+                    held[k] = 0;
+                }
+            }
         }
 #if BOARD_SMK37
         while ((e = smk_extkey_take()) >= 0) {  /* the keys left and right of the FM-1's 27: key << 8 | velocity */
             uint32_t key = (uint32_t)e >> 8, vel = (uint32_t)e & 0x7Fu;
             if (key >= FM1_NKEY) continue;
             if (vel) {
-                ext_note[key] = (uint8_t)(base + key - SMK_KEY_F3);
-                if (seq_is_recording(&sequencer)) {
-                    seq_record_note(&sequencer, ext_note[key], vel);
+                if (!held_menu) {
+                    ext_note[key] = (uint8_t)(base + key - SMK_KEY_F3);
+                    if (seq_is_recording(&sequencer)) {
+                        seq_record_note(&sequencer, ext_note[key], vel);
+                    }
+                    play(ext_note[key], vel);
+                    midi_send(0x90u | out_ch, ext_note[key], vel);
                 }
-                play(ext_note[key], vel);
-                midi_send(0x90u | out_ch, ext_note[key], vel);
             }
             else if (ext_note[key]) { stop(ext_note[key]); midi_send(0x80u | out_ch, ext_note[key], 0); ext_note[key] = 0; }
         }
@@ -177,12 +213,14 @@ static void app_main(void)
             uint32_t pad = ((uint32_t)e >> 8) & 15u, vel = (uint32_t)e & 0x7Fu;
             uint32_t w = pad < 8u ? pad + 8u : pad - 8u;   /* bottom row = white keys 1-8, top row 9-16 */
             if (vel) {
-                pad_note[pad] = (uint8_t)(base + WHITE[w]);
-                if (seq_is_recording(&sequencer)) {
-                    seq_record_note(&sequencer, pad_note[pad], vel);
+                if (!held_menu) {
+                    pad_note[pad] = (uint8_t)(base + WHITE[w]);
+                    if (seq_is_recording(&sequencer)) {
+                        seq_record_note(&sequencer, pad_note[pad], vel);
+                    }
+                    play(pad_note[pad], vel);
+                    midi_send(0x90u | out_ch, pad_note[pad], vel);
                 }
-                play(pad_note[pad], vel);
-                midi_send(0x90u | out_ch, pad_note[pad], vel);
             }
             else if (pad_note[pad]) { stop(pad_note[pad]); midi_send(0x80u | out_ch, pad_note[pad], 0); pad_note[pad] = 0; }
         }
@@ -193,11 +231,9 @@ static void app_main(void)
         }
 #endif
 
-        b = fm1_input_edges(&rel);              /* buttons pressed since the last call (bit = button id) */
-
-        if (arp_ui_is_active() && (b & ((1u << BTN_HOME) | (1u << BTN_EDIT) | (1u << BTN_FX) |
-                               (1u << BTN_ENV)  | (1u << BTN_SEL)  | (1u << BTN_LFO) |
-                               (1u << BTN_SEQ)  | (1u << BTN_GLO)  | (1u << BTN_SAVE)))) {
+        if (arp_ui_is_active() && (b & ((1u << BTN_HOME) |
+                               (1u << BTN_ENV)  | (1u << BTN_SEL)  |
+                               (1u << BTN_SEQ)  | (1u << BTN_SAVE)))) {
             arp_ui_close();
             ui_clear_screen_on_switch();
         }
@@ -208,9 +244,9 @@ static void app_main(void)
             current_menu = 7;
         }
 
-        if (seq_ui_is_active() && (b & ((1u << BTN_HOME) | (1u << BTN_EDIT) | (1u << BTN_FX) |
-                               (1u << BTN_ENV)  | (1u << BTN_SEL)  | (1u << BTN_LFO) |
-                               (1u << BTN_ARP)  | (1u << BTN_GLO)  | (1u << BTN_SAVE)))) {
+        if (seq_ui_is_active() && (b & ((1u << BTN_HOME) |
+                               (1u << BTN_ENV)  | (1u << BTN_SEL)  |
+                               (1u << BTN_ARP)  | (1u << BTN_SAVE)))) {
             seq_ui_close();
             ui_clear_screen_on_switch();
         }
@@ -223,22 +259,20 @@ static void app_main(void)
 
 
         /* Button hold tracking for long-press reset / bypass (Section 4.1) */
-        static const uint32_t BTN_WATCH[8] = { BTN_FX, BTN_EDIT, BTN_SEL, BTN_ENV, BTN_LFO, BTN_ARP, BTN_REC, BTN_GLO };
         for (k = 0; k < 8u; k++) {
             uint32_t btn_id = BTN_WATCH[k];
-            if (b & (1u << btn_id)) {
-                btn_down_time[btn_id] = fm1_ms;
-                btn_long_fired[btn_id] = 0;
-            }
-            if ((fm1_in.buttons & (1u << btn_id)) && !btn_long_fired[btn_id]) {
-                if (fm1_ms - btn_down_time[btn_id] >= 600u) {
+            if ((fm1_in.buttons & (1u << btn_id)) && !btn_long_fired[btn_id] && !btn_combo_used[btn_id]) {
+                uint32_t thresh = ui_menu_desc_for_btn(btn_id) ? SUBPAGE_LONG_PRESS_MS : SINGLE_PAGE_LONG_PRESS_MS;
+                if (fm1_ms - btn_down_time[btn_id] >= thresh) {
                     btn_long_fired[btn_id] = 1;
                     if (btn_id == BTN_FX) {
                         fx_bypassed = !fx_bypassed;
                         fx_drawn = ~0u;
                     } else if (btn_id == BTN_EDIT) {
-                        ui_reset_edit_page();
-                        edit_drawn = ~0u;
+                        if (ui_edit_page) {
+                            ui_reset_edit_page();
+                            edit_drawn = ~0u;
+                        }
                     } else if (btn_id == BTN_SEL) {
                         ui_reset_osc_page();
                         osc_drawn = ~0u;
@@ -246,8 +280,10 @@ static void app_main(void)
                         ui_reset_env_page();
                         env_drawn = ~0u;
                     } else if (btn_id == BTN_LFO) {
-                        ui_reset_lfo_page();
-                        lfo_drawn = ~0u;
+                        if (ui_lfo_page) {
+                            ui_reset_lfo_page();
+                            lfo_drawn = ~0u;
+                        }
                     } else if (btn_id == BTN_ARP) {
                         arp_ui_reset();
                     } else if (btn_id == BTN_GLO) {
@@ -294,13 +330,6 @@ static void app_main(void)
                                 dirty = 1;
                                 t_change = fm1_ms;
                             }
-                        } else {
-                            /* Page cycling when not in GLOBAL menu */
-                            ui_glo_subpage = (ui_glo_subpage + 1u) % 5u;
-                            glo_macro_sel = (ui_glo_subpage == 1) ? 1u : 0u;
-                            if (ui_glo_subpage == 4) glo_midi_sel = 0;
-                            glo_drawn_hash = ~0u;
-                            ui_clear_screen_on_switch();
                         }
                     } else if (btn_id == BTN_REC) {
                         if (seq_ui_is_active() && sequencer.state == SEQ_STATE_STOP) {
@@ -323,40 +352,6 @@ static void app_main(void)
             current_menu = 0;
             current_page = 0;
             selected_slot = 0;
-            ui_clear_screen_on_switch();
-        }
-        if (b & (1u << BTN_EDIT)) {
-            if (ui_edit_page) {
-                ui_edit_subpage = 1u - ui_edit_subpage;
-            } else {
-                ui_edit_page = 1u;
-                ui_edit_subpage = 0u;
-                ui_menu_page = 0;
-                ui_mapper_page = 0;
-                ui_fx_page = 0;
-                ui_env_page = 0;
-                ui_osc_page = 0;
-                ui_lfo_page = 0;
-            }
-            current_menu = 4;
-            current_page = ui_edit_subpage;
-            ui_clear_screen_on_switch();
-        }
-        if (b & (1u << BTN_FX)) {
-            if (ui_fx_page) {
-                ui_fx_subpage = 1u - ui_fx_subpage;
-            } else {
-                ui_fx_page = 1u;
-                ui_fx_subpage = 0u;
-                ui_menu_page = 0;
-                ui_mapper_page = 0;
-                ui_edit_page = 0;
-                ui_env_page = 0;
-                ui_osc_page = 0;
-                ui_lfo_page = 0;
-            }
-            current_menu = 1;
-            current_page = ui_fx_subpage;
             ui_clear_screen_on_switch();
         }
         if (b & (1u << BTN_ENV)) {
@@ -384,24 +379,6 @@ static void app_main(void)
             current_page = 0;
             ui_clear_screen_on_switch();
         }
-        /* LFO, SCL, GLO, SAVE handlers */
-        if (b & (1u << BTN_LFO)) {
-            if (ui_lfo_page) {
-                ui_lfo_subpage = (ui_lfo_subpage + 1u) % 5u;
-            } else {
-                ui_lfo_page = 1u;
-                ui_lfo_subpage = 0u;
-                ui_menu_page = 0;
-                ui_osc_page = 0;
-                ui_fx_page = 0;
-                ui_edit_page = 0;
-                ui_env_page = 0;
-                ui_mapper_page = 0;
-            }
-            current_menu = 6;
-            current_page = ui_lfo_subpage;
-            ui_clear_screen_on_switch();
-        }
         if (b & (1u << BTN_SEQ)) {
             seq_ui_button_seq();
             ui_menu_page = 0;
@@ -415,32 +392,23 @@ static void app_main(void)
             current_page = 0;
             ui_clear_screen_on_switch();
         }
-        if ((rel & (1u << BTN_GLO)) && !btn_long_fired[BTN_GLO]) {
-            if (ui_menu_page && current_menu == 5) {
-                ui_glo_subpage = (ui_glo_subpage + 1u) % 5u;
-                glo_macro_sel = (ui_glo_subpage == 1) ? 1u : 0u;
-                if (ui_glo_subpage == 4) glo_midi_sel = 0;
-                glo_drawn_hash = ~0u;
-                ui_clear_screen_on_switch();
-            } else {
-                ui_menu_page = 1;
-                ui_glo_subpage = 0;
-                glo_macro_sel = 0;
-                ui_osc_page = 0;
-                ui_fx_page = 0;
-                ui_edit_page = 0;
-                ui_env_page = 0;
-                ui_lfo_page = 0;
-                ui_mapper_page = 0;
-                current_menu = 5;
-                glo_drawn_hash = ~0u;
-                ui_clear_screen_on_switch();
+        /* Unified release-edge tap handler for multi-subpage menu buttons */
+        for (k = 0; k < UI_MULTI_MENU_COUNT; k++) {
+            const ui_menu_subpage_desc_t *m = &UI_MULTI_MENUS[k];
+            uint32_t btn_id = m->btn_id;
+            if ((rel & (1u << btn_id)) && !btn_long_fired[btn_id] && !btn_combo_used[btn_id]) {
+                uint8_t cur_sub = 0;
+                if (ui_is_in_menu(btn_id, &cur_sub)) {
+                    ui_enter_menu_subpage(btn_id, (uint8_t)((cur_sub + 1u) % m->num_subpages));
+                } else {
+                    ui_enter_menu_subpage(btn_id, 0u);
+                }
             }
         }
         if (preset_manager_is_active()) {
-            if (b & ((1u << BTN_HOME) | (1u << BTN_EDIT) | (1u << BTN_FX) |
-                     (1u << BTN_ENV)  | (1u << BTN_SEL)  | (1u << BTN_LFO) |
-                     (1u << BTN_SEQ)  | (1u << BTN_GLO)  | (1u << BTN_ARP))) {
+            if (b & ((1u << BTN_HOME) |
+                     (1u << BTN_ENV)  | (1u << BTN_SEL)  |
+                     (1u << BTN_SEQ)  | (1u << BTN_ARP))) {
                 preset_manager_close();
                 ui_clear_screen_on_switch();
             } else {
@@ -769,6 +737,15 @@ static void app_main(void)
         if (clk_bpm && fm1_ms - clk_t0 > 2000u) clk_bpm = 0, clk_run = 0;   /* the clock has stopped coming */
         arp_poll(&arpeggiator, fm1_ms);
         seq_poll(&sequencer, fm1_ms);
+        const ui_menu_subpage_desc_t *overlay_menu =
+            (!splash_active && held_menu && (fm1_ms - btn_down_time[held_menu->btn_id] >= SUBPAGE_HOLD_OVERLAY_MS)) ? held_menu : NULL;
+        if (!overlay_menu && subpage_overlay_active) {
+            subpage_overlay_active = 0u;
+            subpage_overlay_drawn = ~0u;
+            ui_clear_screen_on_switch();
+        } else if (overlay_menu) {
+            subpage_overlay_active = 1u;
+        }
         arp_ui_run();
         if (arpeggiator.tempo_bpm != set.tempo_bpm) {
             uint32_t new_bpm = arpeggiator.tempo_bpm;
@@ -790,8 +767,27 @@ static void app_main(void)
             if (voice[k].gate && voice[k].note >= 0 &&
                 (uint32_t)voice[k].note >= base && (uint32_t)voice[k].note < base + 27u)
                 lit |= 1u << (voice[k].note - base);
-        for (k = 0; k < 27u; k++)
-            fm1_led_key(KEY_LED(k), lit >> k & 1u);
+        if (held_menu) {
+            uint8_t active_sub = 0xFFu;
+            uint8_t cur_sub = 0;
+            if (ui_is_in_menu(held_menu->btn_id, &cur_sub))
+                active_sub = cur_sub;
+            for (k = 0; k < 27u; k++) {
+                fm1_led_key(KEY_LED(k), 0);
+                fm1_led_key_glow(KEY_LED(k), 0);
+            }
+            for (k = 0; k < held_menu->num_subpages && k < SUBPAGE_MAX_COUNT; k++) {
+                uint32_t key_idx = SUBPAGE_BLACK_KEYS[k];
+                fm1_led_key_glow(KEY_LED(key_idx), 1);
+                if (k == active_sub)
+                    fm1_led_key(KEY_LED(key_idx), 1);
+            }
+        } else {
+            for (k = 0; k < 27u; k++) {
+                fm1_led_key_glow(KEY_LED(k), 0);
+                fm1_led_key(KEY_LED(k), lit >> k & 1u);
+            }
+        }
         fm1_led_key(BTN_OCT_DOWN, 0);
         fm1_led_key(BTN_OCT_UP, 0);
         /* ---- Menu button backlight: ON when menu active, blink when this menu selected ---- */
@@ -845,9 +841,26 @@ static void app_main(void)
         }
 
 #if BOARD_SMK37
-        for (k = 0; k < 16u; k++) {             /* a pad glows lilac while its key sounds */
-            uint32_t w = k < 8u ? k + 8u : k - 8u, on = lit >> WHITE[w] & 1u;
-            padled_set(k, on ? 90 : 4, on ? 60 : 2, on ? 128 : 8);
+        if (held_menu) {
+            uint8_t active_sub = 0xFFu;
+            uint8_t cur_sub = 0;
+            if (ui_is_in_menu(held_menu->btn_id, &cur_sub))
+                active_sub = cur_sub;
+            for (k = 0; k < 16u; k++) {
+                if (k < held_menu->num_subpages) {
+                    if (k == active_sub)
+                        padled_set(k, 0, 140, 160);
+                    else
+                        padled_set(k, 0, 28, 36);
+                } else {
+                    padled_set(k, 0, 0, 0);
+                }
+            }
+        } else {
+            for (k = 0; k < 16u; k++) {             /* a pad glows lilac while its key sounds */
+                uint32_t w = k < 8u ? k + 8u : k - 8u, on = lit >> WHITE[w] & 1u;
+                padled_set(k, on ? 90 : 4, on ? 60 : 2, on ? 128 : 8);
+            }
         }
         padled_flush();                         /* (sends only what changed) */
 #endif
@@ -902,6 +915,9 @@ static void app_main(void)
             }
             draw_battery_indicator();
             draw_toast_overlay();
+            if (overlay_menu) {
+                draw_subpage_overlay(overlay_menu);
+            }
         }
 
         idle_ok = 0;

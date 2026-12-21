@@ -215,6 +215,8 @@ static uint32_t env_drawn = ~0u;
 static uint32_t lfo_drawn = ~0u;
 static uint32_t home_drawn = ~0u;
 static uint32_t glo_drawn_hash = ~0u;
+static uint32_t subpage_overlay_drawn = ~0u;
+static uint8_t subpage_overlay_active = 0u;
 static uint8_t batt_dirty = 1u;
 static uint8_t midi_note_seen = 0u;
 
@@ -259,6 +261,7 @@ static inline void ui_clear_screen_on_switch(void)
     lcd_fill(0, 0, 240, 240, UI_BG);
     home_drawn = edit_drawn = fx_drawn = env_drawn = osc_drawn = lfo_drawn = ui_menu_page_drawn = glo_drawn_hash = ~0u;
     batt_dirty = 1u;
+    subpage_overlay_drawn = ~0u;
     arp_ui_invalidate();
     preset_manager_invalidate();
     seq_ui_invalidate();
@@ -266,6 +269,33 @@ static inline void ui_clear_screen_on_switch(void)
 
 static uint32_t btn_down_time[18];
 static uint8_t btn_long_fired[18];
+static uint8_t btn_combo_used[18];
+
+#define SUBPAGE_MAX_COUNT 11u
+#define SUBPAGE_HOLD_OVERLAY_MS 150u
+#define SUBPAGE_LONG_PRESS_MS 1000u
+#define SINGLE_PAGE_LONG_PRESS_MS 600u
+
+static const uint8_t SUBPAGE_BLACK_KEYS[SUBPAGE_MAX_COUNT] = {
+    1u, 3u, 5u, 8u, 10u, 13u, 15u, 17u, 20u, 22u, 25u
+};
+static const char * const SUBPAGE_KEY_NAMES[SUBPAGE_MAX_COUNT] = {
+    "F#3", "G#3", "Bb3", "C#4", "D#4", "F#4", "G#4", "Bb4", "C#5", "D#5", "F#5"
+};
+
+typedef struct {
+    uint8_t btn_id;
+    uint8_t num_subpages;
+    const char *labels[SUBPAGE_MAX_COUNT];
+} ui_menu_subpage_desc_t;
+
+static const ui_menu_subpage_desc_t UI_MULTI_MENUS[] = {
+    { BTN_GLO,  5u, { "BEND",  "AFTCH", "MAC1",  "MAC2",  "MIDI" } },
+    { BTN_LFO,  5u, { "L1DST", "L1CFG", "L2DST", "L2CFG", "TRIG" } },
+    { BTN_EDIT, 2u, { "VOICE", "FILTER" } },
+    { BTN_FX,   2u, { "DELAY", "FX SEND" } },
+};
+#define UI_MULTI_MENU_COUNT (sizeof(UI_MULTI_MENUS) / sizeof(UI_MULTI_MENUS[0]))
 
 
 /* Menu identifiers (disjoint IDs; resolves V1.3 MENU_SEQ / MENU_EDIT overlap) */

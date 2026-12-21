@@ -29,6 +29,7 @@ run "ARP menu page UI on the host: BTN_ARP, ENC_SELECT, ENC_ALGORITHM, long-pres
 run "Sequencer menu page UI on the host: BTN_SEQ, ENC_SELECT, ENC_ALGORITHM" sh tests/run_host.sh tests/scripts/seq_ui.txt
 run "GLOBAL (MIDI) menu page UI on the host: BTN_GLO, ENC_SELECT, ENC_ALGORITHM, Knobs 1-3" sh tests/run_host.sh tests/scripts/glo_ui.txt
 run "GLOBAL BEND page two-mode pitch bend: mode toggle, cents/semitone slots, long-press reset" sh tests/run_host.sh tests/scripts/glo_bend.txt
+run "Quick subpage selector combos: black-key jumps, hold legend strip, tap fallback, no stuck notes" sh tests/run_host.sh tests/scripts/subpage_combo.txt
 
 $CC -DBOARD_SMK37=1 -Ifirmware/hal -o "$OUT/smk_flash_test" tests/smk_flash_test.c
 run "SMK-37 flash map: settings, blobs, owner tag, slots in the store; never the head, BTIF/USRTRIM, USR, key_mac" "$OUT/smk_flash_test"

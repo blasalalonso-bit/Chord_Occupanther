@@ -1,0 +1,56 @@
+# Test BTN_menu + top-row black key quick subpage selector workflow on v2-dev:
+# - Black keys (fm1_in.notes bit indices): F#3=1 (0x02), G#3=3 (0x08), Bb3=5 (0x20), C#4=8 (0x100), D#4=10 (0x400)
+# - Button IDs (FM-1): FX=2, LFO=5, EDIT=6, GLO=7
+
+# 1. From HOME (first button press dismisses boot splash), BTN_GLO + Bb3 jumps to GLOBAL subpage 2 (MACRO 1), zero MIDI
+100 btndown 7
+150 keys 0x20
+200 keys 0
+250 btnup 7
+300 shot
+
+# 2. Hold BTN_LFO >= 150 ms shows Track 4 LCD legend strip; press D#4 jumps to LFO MODE/TRIG; release restores cleanly
+400 btndown 5
+600 shot
+650 keys 0x400
+700 shot
+750 keys 0
+800 btnup 5
+850 shot
+
+# 3. Hold musical note C4 (bit 7 = 0x80) across BTN_EDIT + G#3 combo: no stray off, C4 releases cleanly
+900 keys 0x80
+950 btndown 6
+1000 keys 0x88
+1050 keys 0x80
+1100 btnup 6
+1150 shot
+1200 keys 0
+
+# 4. Short-tap cycling fallback still works (FX: 0 -> 1, GLO: 0 -> 1)
+1300 btn 2
+1400 btn 2
+1450 shot
+1500 btn 7
+1600 btn 7
+1650 shot
+
+# 5. Combo suppresses long-press reset; bare long-press (>= 1000 ms) still resets
+# Jump to GLO BEND (subpage 0), change V1 bend +2 -> +6 with ENC_KNOB1 (enc 2)
+1700 btndown 7
+1750 keys 0x02
+1800 keys 0
+1850 btnup 7
+1900 enc 2 4
+1950 shot
+# Hold BTN_GLO, press F#3 combo, keep holding past 1100 ms -> V1 bend must stay +6
+2000 btndown 7
+2100 keys 0x02
+2150 keys 0
+3200 btnup 7
+3250 shot
+# Bare long-press BTN_GLO for 1100 ms with no key -> V1 bend resets to 0
+3300 btndown 7
+4400 btnup 7
+4450 shot
+4500 end

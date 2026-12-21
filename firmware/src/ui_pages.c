@@ -175,6 +175,7 @@ static void draw_home(uint32_t lit)
 
     lcd_fill(0, 0, 240, 240, UI_BG);
     batt_dirty = 1u;
+    subpage_overlay_drawn = ~0u;
 
     midi_note_name(input_note, incoming);
     chord_mapper_get(&chord_mapper, input_note, notes);
@@ -709,6 +710,128 @@ static void draw_toast_overlay(void)
         home_drawn = edit_drawn = fx_drawn = env_drawn = osc_drawn = lfo_drawn = ui_menu_page_drawn = ~0u;
         batt_dirty = 1u;
     }
+}
+
+static const ui_menu_subpage_desc_t *ui_menu_desc_for_btn(uint32_t btn_id)
+{
+    uint32_t i;
+    for (i = 0; i < UI_MULTI_MENU_COUNT; i++) {
+        if (UI_MULTI_MENUS[i].btn_id == btn_id)
+            return &UI_MULTI_MENUS[i];
+    }
+    return NULL;
+}
+
+static const ui_menu_subpage_desc_t *ui_find_held_multi_menu(uint32_t buttons)
+{
+    uint32_t i;
+    for (i = 0; i < UI_MULTI_MENU_COUNT; i++) {
+        if (buttons & (1u << UI_MULTI_MENUS[i].btn_id))
+            return &UI_MULTI_MENUS[i];
+    }
+    return NULL;
+}
+
+static int ui_is_in_menu(uint32_t btn_id, uint8_t *out_subpage)
+{
+    if (btn_id == BTN_GLO && ui_menu_page && current_menu == MENU_GLO) {
+        if (out_subpage) *out_subpage = ui_glo_subpage;
+        return 1;
+    }
+    if (btn_id == BTN_LFO && ui_lfo_page) {
+        if (out_subpage) *out_subpage = ui_lfo_subpage;
+        return 1;
+    }
+    if (btn_id == BTN_EDIT && ui_edit_page) {
+        if (out_subpage) *out_subpage = ui_edit_subpage;
+        return 1;
+    }
+    if (btn_id == BTN_FX && ui_fx_page) {
+        if (out_subpage) *out_subpage = ui_fx_subpage;
+        return 1;
+    }
+    return 0;
+}
+
+static void ui_enter_menu_subpage(uint32_t btn_id, uint8_t subpage)
+{
+    const ui_menu_subpage_desc_t *desc = ui_menu_desc_for_btn(btn_id);
+    if (!desc) return;
+    if (subpage >= desc->num_subpages) subpage = 0u;
+
+    if (arp_ui_is_active()) arp_ui_close();
+    if (seq_ui_is_active()) seq_ui_close();
+    if (preset_manager_is_active()) preset_manager_close();
+
+    ui_menu_page = 0;
+    ui_mapper_page = 0;
+    ui_edit_page = 0;
+    ui_fx_page = 0;
+    ui_env_page = 0;
+    ui_osc_page = 0;
+    ui_lfo_page = 0;
+
+    if (btn_id == BTN_GLO) {
+        ui_menu_page = 1u;
+        ui_glo_subpage = subpage;
+        glo_macro_sel = (subpage == 1u) ? 1u : 0u;
+        if (subpage == 4u) glo_midi_sel = 0u;
+        current_menu = MENU_GLO;
+        current_page = subpage;
+        glo_drawn_hash = ~0u;
+    } else if (btn_id == BTN_LFO) {
+        ui_lfo_page = 1u;
+        ui_lfo_subpage = subpage;
+        current_menu = MENU_LFO;
+        current_page = subpage;
+    } else if (btn_id == BTN_EDIT) {
+        ui_edit_page = 1u;
+        ui_edit_subpage = subpage;
+        current_menu = MENU_EDIT;
+        current_page = subpage;
+    } else if (btn_id == BTN_FX) {
+        ui_fx_page = 1u;
+        ui_fx_subpage = subpage;
+        current_menu = MENU_FX;
+        current_page = subpage;
+    }
+    ui_clear_screen_on_switch();
+}
+
+static void draw_subpage_overlay(const ui_menu_subpage_desc_t *menu)
+{
+    uint8_t active_sub = 0xFFu;
+    uint8_t cur = 0;
+    uint32_t hash, i;
+    if (!menu || menu->num_subpages == 0u) return;
+    if (ui_is_in_menu(menu->btn_id, &cur)) active_sub = cur;
+
+    hash = 0x5A000000u | ((uint32_t)menu->btn_id << 16) | ((uint32_t)active_sub << 8);
+    if (hash == subpage_overlay_drawn) return;
+    subpage_overlay_drawn = hash;
+
+    cv_begin(240u, 40u, UI_BG);
+    cv_rect(0, 0, 240, 1, UI_ACCENT_DIM);
+    for (i = 0; i < menu->num_subpages && i < SUBPAGE_MAX_COUNT; i++) {
+        int32_t x0 = (int32_t)((240u * i) / menu->num_subpages);
+        int32_t x1 = (int32_t)((240u * (i + 1u)) / menu->num_subpages);
+        int32_t cw = x1 - x0;
+        int is_active = ((uint8_t)i == active_sub);
+        const char *kname = SUBPAGE_KEY_NAMES[i];
+        const char *lbl = menu->labels[i] ? menu->labels[i] : "";
+        int32_t kw = text_w(&FONT_XS, kname);
+        int32_t lw = text_w(&FONT_XS, lbl);
+
+        cv_round_rect(x0 + 2, 4, cw - 4, 34, 4, is_active ? UI_CARD_ACT : UI_CARD);
+        if (is_active) {
+            cv_rect_outline(x0 + 2, 4, cw - 4, 34, UI_ACCENT);
+            cv_rect(x0 + 5, 4, cw - 10, 2, UI_ACCENT);
+        }
+
+        cv_text(x0 + (cw - kw) / 2, 7, &FONT_XS, kname, is_active ? UI_ACCENT : UI_TEXT_DIM);
+        cv_text(x0 + (cw - lw) / 2, 21, &FONT_XS, lbl, is_active ? UI_TEXT : RGB(200, 210, 224));
+    }
+    cv_blit(0u, 200u);
 }
 
 

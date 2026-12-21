@@ -38,12 +38,12 @@
 1500 enc 4 -3
 1600 shot
 
-# 9. Long-press BTN_GLO (>= 600 ms) resets all bend values to 0 and mode to semitones
+# 9. Long-press BTN_GLO (>= 1000 ms) resets all bend values to 0 and mode to semitones
 1700 btndown 7
-2400 btnup 7
-2500 shot
+2800 btnup 7
+2900 shot
 
 # 10. Close GLO menu
-2600 btn 7
-2700 shot
-2800 end
+3000 btn 7
+3100 shot
+3200 end
