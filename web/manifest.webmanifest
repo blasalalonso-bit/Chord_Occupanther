@@ -1,0 +1,38 @@
+{
+  "id": "./",
+  "name": "Chord Occupanther — Preset & Chord Manager",
+  "short_name": "Occupanther",
+  "description": "Offline-ready WebMIDI preset bank manager and 3-octave C3–C6 chord snapshot editor for the M-VAVE FM-1 and SMK-37.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#141517",
+  "theme_color": "#141517",
+  "categories": ["music", "utilities"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

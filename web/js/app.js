@@ -207,4 +207,67 @@ if (!sup.ok) {
   });
 }
 
+function initPwa() {
+  if (window.location.protocol === 'file:') return;
+
+  const installBtn = document.getElementById('btn-install-pwa');
+  let deferredInstallPrompt = null;
+  const isStandalone = () =>
+    window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    if (installBtn && !isStandalone()) {
+      installBtn.hidden = false;
+    }
+  });
+
+  if (installBtn) {
+    installBtn.addEventListener('click', async () => {
+      if (!deferredInstallPrompt) return;
+      installBtn.disabled = true;
+      try {
+        deferredInstallPrompt.prompt();
+        const { outcome } = await deferredInstallPrompt.userChoice;
+        if (outcome === 'accepted') {
+          installBtn.hidden = true;
+        }
+      } finally {
+        deferredInstallPrompt = null;
+        installBtn.disabled = false;
+      }
+    });
+  }
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    if (installBtn) installBtn.hidden = true;
+    toast('App installed — launch offline anytime from your apps menu.', 'ok');
+  });
+
+  if ('serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.register('./sw.js', { scope: './' })
+      .then((reg) => {
+        reg.addEventListener('updatefound', () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state !== 'installed') return;
+            if (!hadController) {
+              toast('Offline cache ready — click Install App for offline desktop use.', 'ok');
+            } else {
+              toast('Update downloaded — reload to apply the latest version.', 'info');
+            }
+          });
+        });
+      })
+      .catch((err) => {
+        console.warn('Service worker registration failed:', err);
+      });
+  }
+}
+
+initPwa();
 switchTab('chord-editor');

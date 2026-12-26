@@ -5,12 +5,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Chord Occupanther — Preset &amp; Chord Manager</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ff9233'/%3E%3Crect x='7' y='9' width='4' height='14' rx='1' fill='%23141517'/%3E%3Crect x='14' y='6' width='4' height='20' rx='1' fill='%23141517'/%3E%3Crect x='21' y='11' width='4' height='12' rx='1' fill='%23141517'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <meta name="theme-color" content="#141517" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="description" content="WebMIDI preset bank manager and 3-octave C3–C6 chord snapshot editor for the M-VAVE FM-1 and SMK-37 running Chord Occupanther firmware." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="./css/styles.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -53,6 +58,7 @@
           <button id="btn-pull-all" class="btn btn-ghost" type="button" disabled>Pull All</button>
           <button id="btn-backup-json" class="btn btn-ghost" type="button">Backup</button>
           <button id="btn-load-json" class="btn btn-ghost" type="button">Load</button>
+          <button id="btn-install-pwa" class="btn btn-primary" type="button" hidden title="Install for offline desktop use">Install App</button>
           <input id="input-load-json" type="file" accept=".json" hidden />
         </div>
       </div>
@@ -67,6 +73,6 @@
   </div>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>

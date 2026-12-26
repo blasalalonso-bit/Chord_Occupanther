@@ -66,7 +66,7 @@ export class MidiLink {
     if (window.location.protocol === 'file:') {
       return {
         ok: false,
-        reason: 'Web MIDI is blocked on file:// URLs. Run "python3 -m http.server -d web 8080" and open http://localhost:8080.',
+        reason: 'Web MIDI and offline PWA installation are blocked on file:// URLs. Open the hosted HTTPS app once online to install it for offline use, or run "python3 -m http.server -d web --bind 127.0.0.1 8080" and open http://localhost:8080 for local development.',
       };
     }
     if (!navigator.requestMIDIAccess) {

@@ -1,13 +1,25 @@
 # Chord Occupanther — WebMIDI Preset & Chord Manager
 
-Zero-build static webapp for managing **Chord Occupanther** (Schema v3) presets and filling the 3-octave **`C3–C6` (37-trigger) Chord Snapshot tables** (`00–31`) on the **M-VAVE FM-1** and **SMK-37**.
+Zero-build static **Progressive Web App (PWA)** for managing **Chord Occupanther** (Schema v3) presets and filling the 3-octave **`C3–C6` (37-trigger) Chord Snapshot tables** (`00–31`) on the **M-VAVE FM-1** and **SMK-37**.
 
-## Running Locally
+## Install as an Offline Desktop App (PWA)
+
+Hosted URL (GitHub Pages): <https://blasalalonso-bit.github.io/Chord_Occupanther/>
+
+> **Maintainer one-time setup:** In GitHub, open **Settings → Pages** and set **Source** to **GitHub Actions** so `.github/workflows/pages.yml` deploys `web/` automatically on pushes to `main`.
+
+Browsers block Service Workers and Web MIDI on `file://` URLs, so visit the HTTPS URL **once while online** to install the app. Afterward it launches **100% offline** in its own standalone window with no `localhost` server required:
+
+- **Windows (Edge, Chrome, Brave):** Open the URL → click **Install App** in the top bar (or the install icon in the address bar / `⋯ → Apps → Install this site as an app`). Launch anytime from the Start Menu, Desktop, or Taskbar.
+- **Linux (Chrome, Chromium, Brave, Edge):** Open the URL → click **Install App** in the top bar (or `⋮ → Cast, save, and share → Install page as app…`). Launch anytime from your desktop app menu or dock.
+- **Updates:** Automatic the next time you open the installed app while online; reload when prompted to switch to the new version.
+
+## Running Locally (Development)
 
 Web MIDI requires `http://localhost` or `https://` (browsers block Web MIDI on `file://`). Run from the repository root:
 
 ```sh
-python3 -m http.server -d web 8080
+python3 -m http.server -d web --bind 127.0.0.1 8080
 ```
 
 Then open <http://localhost:8080> in Chrome, Edge, Brave, or Opera.

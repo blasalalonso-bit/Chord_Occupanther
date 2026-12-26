@@ -64,7 +64,10 @@ python3 tools/fm1_install.py --info
 
 ## WebMIDI Preset & Chord Manager
 
-A zero-build static webapp in `web/` provides a `C3–C6` Chord Snapshot Editor, diatonic harmonizer, live **HW Sync** / **Web Preview**, and batch Preset Send List manager over USB-MIDI SysEx (Chrome, Edge, Brave, or Opera):
+A zero-build offline-ready **PWA** in `web/` provides a `C3–C6` Chord Snapshot Editor, diatonic harmonizer, live **HW Sync** / **Web Preview**, and batch Preset Send List manager over USB-MIDI SysEx (Chrome, Edge, Brave, or Opera):
+
+- **Offline desktop install (recommended):** Visit <https://blasalalonso-bit.github.io/Chord_Occupanther/> once while online and click **Install App** (requires GitHub Pages *Source: GitHub Actions*). On both Windows and Linux it installs as a standalone app that runs 100% offline with no local server.
+- **Local development server:**
 
 ```sh
 python3 -m http.server -d web --bind 127.0.0.1 8080
