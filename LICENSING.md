@@ -8,7 +8,7 @@ complete source under the same licence too.
 
 | | |
 | --- | --- |
-| Chord Occupanther firmware (synth engine, Juno filter, AR envelopes, glide, dual per-voice LFOs, macro engine, stereo delay FX, chord mapper/recognizer, arpeggiator, sequencer, preset manager, SysEx dump, UI screens, V2.0 docs & tooling) | Copyright (C) 2026 Blasala |
+| Chord Occupanther firmware (synth engine, Juno filter & BBD stereo chorus, AR envelopes, velocity-triggered glide, unified clock engine, dual per-voice tempo-synced LFOs, macro engine, tempo-synced stereo delay FX, 3-octave chord mapper/recognizer, arpeggiator, sequencer, preset manager, bidirectional SysEx, Track 4 Dark UI & quick subpage selector, `web/` WebMIDI manager, V2.0 docs & tooling) | Copyright (C) 2026 Blasala |
 | The platform: `firmware/hal/`, `firmware/loader/`, `crt0.S`, `app.ld`, `firmware/src/` (`usb.c`, `ota.c`, `recovery.c`, `lcd.c`, `gfx.c`, `libc.c`, `bootguard.h`, `uac_fir.h`), `tools/` | Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments ([Felucca](https://github.com/hugelton/Felucca)), with the changes of [SLOOP](https://github.com/isod89/sloop-fm1) (isod89) |
 | The SMK-37 board layer: `firmware/hal/smk_input.h`, `fm1_flash_map.h`, the SMK-37 parts of `fm1_cc.h`, `fm1_flash.h`, `fm1_lcd_hw.h`, `lcd.c`, `ota.c`, `bootguard.h`, `firmware/loader/`, `tools/fm1pkg_make.py`, `tools/fm1_install.py`, `tools/build.py`; `firmware/src/smk_wheel.h`; `tests/ota_test.c`, `ldr_test.c`, `install_test.py`, `smk_wheel_test.c`, `smk_pkg_test.py` | Copyright (C) 2026 M. Geisler (genkigenki/makkuro), from [genkigenki/sloop-fm1](https://github.com/genkigenki/sloop-fm1) branch `smk37` (the reference port of the [fm1-to-smk37](https://github.com/genkigenki/fm1-to-smk37) kit) |
 | The TRS MIDI IN `firmware/src/midi_uart.c` | Felucca's, as sloopDX carries it, with the ring read by content from Felucca [Salt] 0.9-salt14 by ChanceTheMaker (found by keremimo) |
@@ -20,7 +20,8 @@ complete source under the same licence too.
 
 | What | Licence | Where |
 | --- | --- | --- |
-| Terminus font 8x16 (ter-u16n), rendered into `firmware/gen/felucca_font.h` | SIL OFL 1.1 | `assets/fonts/Terminus-LICENSE.txt` |
+| Noto Sans (Bold 24 px, Regular 16 px, Bold 13 px), rendered as 4-bit anti-aliased fonts into `firmware/gen/felucca_font.h` via `tools/gen_assets.py` | SIL OFL 1.1 | System Noto Sans TTFs (Google Fonts) |
+| Terminus font 8x16 (ter-u16n), legacy bitmap font reference | SIL OFL 1.1 | `assets/fonts/Terminus-LICENSE.txt` |
 | JieLi AC79 SDK: `uboot.boot`, `cfg_tool.bin`, `eq_cfg_hw.bin` are read from your SDK checkout at build time and placed in the package; no SDK files are in this tree | Apache-2.0 | <https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK> |
 
 ## The logo

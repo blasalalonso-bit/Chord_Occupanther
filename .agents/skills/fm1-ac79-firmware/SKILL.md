@@ -71,8 +71,8 @@ See [api_and_controls.md](./references/api_and_controls.md) for all API signatur
 - Current Chord Occupanther FM-1 layout:
   - `settings` sector (`0xFC000`): globals (auto-saved when `quiet()` and `2000 ms` idle).
   - `blob 0` (`0xF4000`): 6×8 module snapshots (`2,688 B ≤ 4,084 B`). Blobs `1..7` are free.
-  - `slots 0..3` (`0x97000..0xA6FFF`): 64 full patches (16 per slot, `8,832 B ≤ 16,372 B`).
-  - `slot 4` (`0xA7000..0xAAFFF`): 16 chord banks (`6,080 B ≤ 16,372 B`). Slots `5..7` are free.
+  - `slots 0..3` (`0x97000..0xA6FFF`): 64 full patches (schema v3, 16 per slot, `5,568 B ≤ 16,372 B`).
+  - `slot 4` (`0xA7000..0xAAFFF`): 32 chord banks (schema v3, `5,632 B ≤ 16,372 B`). Slots `5..7` are free.
 - Never write flash inside `app_audio()` or a tight loop (sector erase stalls interrupts ~50 ms and flash wears out at ~100k cycles).
 - Bump `PRESET_SCHEMA_VERSION` when changing persisted struct fields, and keep checksums valid.
 
