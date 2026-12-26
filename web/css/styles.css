@@ -506,10 +506,14 @@ html, body {
   margin-bottom: 12px;
 }
 .voice-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 9px 10px;
+  padding: 6px 8px;
   cursor: pointer;
   transition: border-color 120ms ease, background 120ms ease;
 }
@@ -517,17 +521,18 @@ html, body {
   border-color: var(--vcol);
   background: #181a1f;
 }
-.voice-card-top {
+.voice-box {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 5px;
+  min-width: 0;
 }
 .voice-dot {
   width: 9px;
   height: 9px;
   border-radius: 50%;
   background: var(--vcol);
+  flex-shrink: 0;
 }
 .voice-id {
   font-size: 11px;
@@ -535,25 +540,25 @@ html, body {
   color: var(--vcol);
 }
 .voice-note-big {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
-  margin-left: 2px;
-  margin-right: auto;
+  margin-left: 1px;
 }
-.voice-card-controls {
-  display: grid;
-  grid-template-columns: auto auto 1fr auto auto;
-  gap: 3px;
+.voice-actions {
+  display: flex;
   align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 .voice-select {
-  width: 100%;
+  width: 56px;
   min-width: 0;
   background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 3px 4px;
+  padding: 2px 3px;
   font-size: 11px;
 }
 

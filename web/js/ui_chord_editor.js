@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Chord Snapshot Editor workspace (Hero feature).
  * Includes: 37-key C3..C6 trigger piano (FM-1 F3..G5 bracket),
- * exact chord_recognizer.h readout, V1..V4 voice cards with mouse-wheel +/-1 / Shift+/-12,
+ * exact chord_recognizer.h readout, slim V1..V4 voice cards,
  * 1:1 hardware shortcut strip (Invert, 3rd/Sus, 5th, Ext), quick chord templates,
  * MIDI Learn (+ Auto-Advance), Output Voicing Piano (C2..C7), Diatonic Harmonizer,
  * 1-octave Tiler, and 37-row Chord Table.
@@ -27,9 +27,6 @@ import {
   factoryChordMap,
   adjustVoiceNote,
   shortcutInvertOctave,
-  shortcutThirdSus,
-  shortcutFifth,
-  shortcutExt,
   setVoiceIntervalRelativeToRoot,
   CHORD_TEMPLATES,
   applyTemplate,
@@ -281,7 +278,7 @@ export class ChordEditorUI {
               if (ed.liveSync && this.midi.connected) this.pushLiveAudition(true);
             },
           }),
-          'Live Sync',
+          'HW Sync',
         ]),
         el('label', { class: 'toggle-chip' + (ed.browserAudio ? ' active' : '') }, [
           el('input', {
@@ -293,7 +290,7 @@ export class ChordEditorUI {
               this.render();
             },
           }),
-          'Audio Preview',
+          'Web Preview',
         ]),
         el('button', {
           class: 'btn btn-ghost',
@@ -399,7 +396,6 @@ export class ChordEditorUI {
         el('div', { class: 'shortcut-group' }, [
           el('span', { class: 'shortcut-label', text: '3rd / Sus (K2)' }),
           el('div', { class: 'btn-group' }, [
-            el('button', { class: 'btn btn-xs', text: '‹', onclick: () => this._commitRow(shortcutThirdSus(row, ed.selectedTrigger, -1)) }),
             ...[
               ['sus2', 2], ['m3', 3], ['M3', 4], ['sus4', 5],
             ].map(([lbl, off]) => el('button', {
@@ -407,13 +403,11 @@ export class ChordEditorUI {
               text: lbl,
               onclick: () => this._commitRow(setVoiceIntervalRelativeToRoot(row, ed.selectedTrigger, 1, off)),
             })),
-            el('button', { class: 'btn btn-xs', text: '›', onclick: () => this._commitRow(shortcutThirdSus(row, ed.selectedTrigger, 1)) }),
           ]),
         ]),
         el('div', { class: 'shortcut-group' }, [
           el('span', { class: 'shortcut-label', text: '5th (K3)' }),
           el('div', { class: 'btn-group' }, [
-            el('button', { class: 'btn btn-xs', text: '‹', onclick: () => this._commitRow(shortcutFifth(row, ed.selectedTrigger, -1)) }),
             ...[
               ['b5', 6], ['P5', 7], ['#5', 8],
             ].map(([lbl, off]) => el('button', {
@@ -421,21 +415,18 @@ export class ChordEditorUI {
               text: lbl,
               onclick: () => this._commitRow(setVoiceIntervalRelativeToRoot(row, ed.selectedTrigger, 2, off)),
             })),
-            el('button', { class: 'btn btn-xs', text: '›', onclick: () => this._commitRow(shortcutFifth(row, ed.selectedTrigger, 1)) }),
           ]),
         ]),
         el('div', { class: 'shortcut-group' }, [
           el('span', { class: 'shortcut-label', text: 'Ext (K4)' }),
           el('div', { class: 'btn-group' }, [
-            el('button', { class: 'btn btn-xs', text: '‹', onclick: () => this._commitRow(shortcutExt(row, ed.selectedTrigger, -1)) }),
             ...[
-              ['Off', null], ['Oct', 12], ['6', 9], ['b7', 10], ['M7', 11], ['9', 14],
+              ['Oct', 12], ['6', 9], ['b7', 10], ['M7', 11], ['9', 14],
             ].map(([lbl, off]) => el('button', {
-              class: 'btn btn-xs' + (off === null ? (row[3] === NOTE_NONE ? ' pill-on' : '') : (row[3] !== NOTE_NONE && row[3] - rootNote === off ? ' pill-on' : '')),
+              class: 'btn btn-xs' + (row[3] !== NOTE_NONE && row[3] - rootNote === off ? ' pill-on' : ''),
               text: lbl,
               onclick: () => this._commitRow(setVoiceIntervalRelativeToRoot(row, ed.selectedTrigger, 3, off)),
             })),
-            el('button', { class: 'btn btn-xs', text: '›', onclick: () => this._commitRow(shortcutExt(row, ed.selectedTrigger, 1)) }),
           ]),
         ]),
       ]),
@@ -561,6 +552,7 @@ export class ChordEditorUI {
     const select = el('select', {
       class: 'voice-select mono',
       'aria-label': `${VOICE_LABELS[v]} note`,
+      onclick: (e) => e.stopPropagation(),
       onchange: (e) => {
         const val = Number(e.target.value);
         const next = [...this._currentRow()];
@@ -570,7 +562,7 @@ export class ChordEditorUI {
     }, [
       el('option', { value: NOTE_NONE, selected: noteVal === NOTE_NONE, text: 'OFF' }),
       ...Array.from({ length: 85 }, (_, i) => 24 + i).map((n) =>
-        el('option', { value: n, selected: noteVal === n, text: `${midiNoteName(n)} (${n})` })
+        el('option', { value: n, selected: noteVal === n, text: midiNoteName(n) })
       ),
     ]);
 
@@ -583,20 +575,36 @@ export class ChordEditorUI {
           this.render();
         }
       },
-      onwheel: (e) => {
-        e.preventDefault();
-        const dir = e.deltaY < 0 ? 1 : -1;
-        const step = e.shiftKey ? 12 * dir : dir;
-        this._commitRow(adjustVoiceNote(this._currentRow(), ed.selectedTrigger, v, step));
-      },
     }, [
-      el('div', { class: 'voice-card-top' }, [
+      el('div', { class: 'voice-box' }, [
         el('span', { class: 'voice-dot' }),
         el('span', { class: 'voice-id', text: VOICE_LABELS[v] }),
         el('span', { class: 'voice-note-big mono', text: noteVal === NOTE_NONE ? 'OFF' : midiNoteName(noteVal) }),
+      ]),
+      el('div', { class: 'voice-actions' }, [
+        select,
+        el('button', {
+          class: 'btn btn-xs',
+          text: 'OCT-',
+          title: `Shift ${VOICE_LABELS[v]} down 1 octave`,
+          onclick: (e) => {
+            e.stopPropagation();
+            this._commitRow(adjustVoiceNote(this._currentRow(), ed.selectedTrigger, v, -12));
+          },
+        }),
+        el('button', {
+          class: 'btn btn-xs',
+          text: 'OCT+',
+          title: `Shift ${VOICE_LABELS[v]} up 1 octave`,
+          onclick: (e) => {
+            e.stopPropagation();
+            this._commitRow(adjustVoiceNote(this._currentRow(), ed.selectedTrigger, v, 12));
+          },
+        }),
         el('button', {
           class: 'btn btn-xs' + (noteVal === NOTE_NONE ? ' pill-on' : ''),
-          text: noteVal === NOTE_NONE ? 'ON' : 'Mute',
+          text: 'MUTE',
+          title: noteVal === NOTE_NONE ? `Unmute ${VOICE_LABELS[v]}` : `Mute ${VOICE_LABELS[v]}`,
           onclick: (e) => {
             e.stopPropagation();
             const next = [...this._currentRow()];
@@ -604,13 +612,6 @@ export class ChordEditorUI {
             this._commitRow(next);
           },
         }),
-      ]),
-      el('div', { class: 'voice-card-controls' }, [
-        el('button', { class: 'btn btn-xs', text: '-12', onclick: (e) => { e.stopPropagation(); this._commitRow(adjustVoiceNote(this._currentRow(), ed.selectedTrigger, v, -12)); } }),
-        el('button', { class: 'btn btn-xs', text: '-1', onclick: (e) => { e.stopPropagation(); this._commitRow(adjustVoiceNote(this._currentRow(), ed.selectedTrigger, v, -1)); } }),
-        select,
-        el('button', { class: 'btn btn-xs', text: '+1', onclick: (e) => { e.stopPropagation(); this._commitRow(adjustVoiceNote(this._currentRow(), ed.selectedTrigger, v, 1)); } }),
-        el('button', { class: 'btn btn-xs', text: '+12', onclick: (e) => { e.stopPropagation(); this._commitRow(adjustVoiceNote(this._currentRow(), ed.selectedTrigger, v, 12)); } }),
       ]),
     ]);
   }
@@ -682,7 +683,7 @@ export class ChordEditorUI {
     return el('div', { class: 'ce-output-piano-wrap' }, [
       el('div', { class: 'panel-head-inline' }, [
         el('span', { class: 'shortcut-label', text: `Output Voicing (C2–C7) · Click key to assign ${VOICE_LABELS[ed.activeVoice]}` }),
-        el('span', { class: 'hint-text', text: 'Tip: Mouse wheel on a voice card steps ±1; Shift+wheel steps ±12' }),
+        el('span', { class: 'hint-text', text: 'Click any piano key to assign the selected voice' }),
       ]),
       wrap,
     ]);
@@ -783,6 +784,18 @@ export class ChordEditorUI {
           text: r[v] === NOTE_NONE ? '—' : midiNoteName(r[v]),
         })),
         el('td', { class: 'table-actions' }, [
+          el('button', {
+            class: 'btn btn-xs' + (r.every((n) => n === NOTE_NONE) ? ' pill-on' : ''),
+            text: 'OFF',
+            title: `Mute all voices on ${midiNoteName(trig)}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              this.store.pushUndo();
+              ed.chordMap[i] = [NOTE_NONE, NOTE_NONE, NOTE_NONE, NOTE_NONE];
+              this.store.emit('editor');
+              this._scheduleLiveSync();
+            },
+          }),
           el('button', {
             class: 'btn btn-xs',
             text: 'Copy',

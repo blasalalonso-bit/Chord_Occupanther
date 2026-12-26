@@ -62,10 +62,15 @@ int main(void)
     assert(!chord_mapper_get(&mapper, 128, notes));
     assert(chord_mapper_set(&mapper, 60, 0, NOTE_NONE) == 0);
     assert(chord_mapper_get(&mapper, 60, notes));
-    assert(notes[0] == 60);                     /* the root fallback prevents a dead key */
+    assert(notes[0] == NOTE_NONE);               /* V1 can be muted cleanly */
     assert(chord_mapper_set(&mapper, 60, 1, NOTE_NONE) == 0);
     assert(chord_mapper_get(&mapper, 60, notes));
     assert(notes[1] == NOTE_NONE);
+    assert(chord_mapper_set(&mapper, 60, 2, NOTE_NONE) == 0);
+    assert(chord_mapper_set(&mapper, 60, 3, NOTE_NONE) == 0);
+    assert(chord_mapper_get(&mapper, 60, notes));
+    assert(notes[0] == NOTE_NONE && notes[1] == NOTE_NONE &&
+           notes[2] == NOTE_NONE && notes[3] == NOTE_NONE);
     assert(chord_mapper_adjust(&mapper, 60, 1, 2) == 0);
     assert(mapper.voice_notes[60 - CHORD_TRIGGER_FIRST][1] == 62);
     assert(chord_mapper_adjust(&mapper, 60, 1, 1000) == 0);

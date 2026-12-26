@@ -726,7 +726,7 @@ static void play(uint32_t note, uint32_t vel)
         return;
     held_arp_event_valid = 0;
     current_trigger = note;
-    if (note >= 60u && note <= 72u)   /* C4-C5: 13 notes */
+    if (note >= CHORD_TRIGGER_FIRST && note <= CHORD_TRIGGER_LAST)
         mapper_input_note = note;
     last_note = note;
     arp_velocity = vel;

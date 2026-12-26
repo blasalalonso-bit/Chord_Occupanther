@@ -60,8 +60,6 @@ static inline int chord_mapper_get(const chord_mapper_t *mapper,
 
     for (voice = 0; voice < CHORD_VOICE_COUNT; voice++)
         notes[voice] = mapper->voice_notes[chord_mapper_index(trigger_note)][voice];
-    if (notes[0] == NOTE_NONE)
-        notes[0] = (int8_t)trigger_note;
     return 1;
 }
 
